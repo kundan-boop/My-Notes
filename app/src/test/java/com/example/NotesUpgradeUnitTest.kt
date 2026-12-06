@@ -261,4 +261,17 @@ class NotesUpgradeUnitTest {
         assertEquals("emerald", AppAccentColors.getPreset("emerald").id)
         assertEquals("indigo", AppAccentColors.getPreset("unknown_id").id)
     }
+
+    @Test
+    fun `settings repository fast cache reflects updates synchronously`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = SettingsRepository(context)
+        repo.setThemeMode("dark")
+        repo.setAccentColor("emerald")
+        repo.setOnboardingCompleted(true)
+
+        assertEquals("dark", repo.getFastThemeMode())
+        assertEquals("emerald", repo.getFastAccentColor())
+        assertEquals(true, repo.getFastOnboardingCompletedOrNull())
+    }
 }

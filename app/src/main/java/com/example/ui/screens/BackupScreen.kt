@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -276,6 +277,15 @@ fun BackupScreen(
         }
     }
 
+    var hasNavigatedBack by remember { mutableStateOf(false) }
+    val safeBack: () -> Unit = {
+        if (!hasNavigatedBack) {
+            hasNavigatedBack = true
+            onBack()
+        }
+    }
+    BackHandler(onBack = safeBack)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -286,7 +296,7 @@ fun BackupScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("backup_back")) {
+                    IconButton(onClick = safeBack, modifier = Modifier.testTag("backup_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },

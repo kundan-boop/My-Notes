@@ -8,6 +8,9 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -21,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -236,7 +241,7 @@ fun MainAppNavigation(
     val startSearchFocus by requestedSearchFocusFlow.collectAsState()
     val postOnboardingRoute by postOnboardingRouteFlow.collectAsState()
 
-    val allNotes by notesViewModel.repository.activeNotes.collectAsState(initial = emptyList())
+    val allNotes by notesViewModel.activeNotes.collectAsState()
     val archivedNotes by notesViewModel.archivedNotes.collectAsState()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val activeRoute = backStackEntry?.destination?.route
@@ -282,31 +287,49 @@ fun MainAppNavigation(
 
     NavHost(
         navController = navController,
-        startDestination = startDestination
+        startDestination = startDestination,
+        enterTransition = { fadeIn(animationSpec = tween(110)) },
+        exitTransition = { fadeOut(animationSpec = tween(110)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(110)) },
+        popExitTransition = { fadeOut(animationSpec = tween(110)) }
     ) {
         composable(Screen.NotesList.route) {
             NotesListScreen(
                 viewModel = notesViewModel,
                 onNoteClick = { noteId ->
-                    navController.navigate(Screen.NoteEdit.createRoute(noteId))
+                    navController.navigate(Screen.NoteEdit.createRoute(noteId)) {
+                        launchSingleTop = true
+                    }
                 },
                 onNewNoteClick = { type ->
-                    navController.navigate(Screen.NoteEdit.createRoute("new_$type"))
+                    navController.navigate(Screen.NoteEdit.createRoute("new_$type")) {
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToArchive = {
-                    navController.navigate(Screen.Archive.route)
+                    navController.navigate(Screen.Archive.route) {
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToTrash = {
-                    navController.navigate(Screen.Trash.route)
+                    navController.navigate(Screen.Trash.route) {
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToReminders = {
-                    navController.navigate(Screen.Reminders.route)
+                    navController.navigate(Screen.Reminders.route) {
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToBackup = {
-                    navController.navigate(Screen.Backup.route)
+                    navController.navigate(Screen.Backup.route) {
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToSettings = {
-                    navController.navigate(Screen.Settings.route)
+                    navController.navigate(Screen.Settings.route) {
+                        launchSingleTop = true
+                    }
                 },
                 startSearchFocus = startSearchFocus,
                 onSearchFocusConsumed = onSearchFocusConsumed
@@ -321,7 +344,7 @@ fun MainAppNavigation(
             NoteEditScreen(
                 noteId = noteId,
                 viewModel = notesViewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.NoteEdit.route) }
             )
         }
 
@@ -329,16 +352,18 @@ fun MainAppNavigation(
             ArchiveScreen(
                 viewModel = notesViewModel,
                 onNoteClick = { noteId ->
-                    navController.navigate(Screen.NoteEdit.createRoute(noteId))
+                    navController.navigate(Screen.NoteEdit.createRoute(noteId)) {
+                        launchSingleTop = true
+                    }
                 },
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.Archive.route) }
             )
         }
 
         composable(Screen.Trash.route) {
             TrashScreen(
                 viewModel = notesViewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.Trash.route) }
             )
         }
 
@@ -346,9 +371,11 @@ fun MainAppNavigation(
             RemindersScreen(
                 viewModel = notesViewModel,
                 onNoteClick = { noteId ->
-                    navController.navigate(Screen.NoteEdit.createRoute(noteId))
+                    navController.navigate(Screen.NoteEdit.createRoute(noteId)) {
+                        launchSingleTop = true
+                    }
                 },
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.Reminders.route) }
             )
         }
 
@@ -356,7 +383,7 @@ fun MainAppNavigation(
             BackupScreen(
                 notesViewModel = notesViewModel,
                 settingsViewModel = settingsViewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.Backup.route) }
             )
         }
 
@@ -364,8 +391,18 @@ fun MainAppNavigation(
             SettingsScreen(
                 settingsViewModel = settingsViewModel,
                 notesViewModel = notesViewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackSafely(Screen.Settings.route) }
             )
         }
+    }
+}
+
+private fun NavHostController.popBackSafely(expectedRoute: String? = null) {
+    val current = currentBackStackEntry ?: return
+    if (current.destination.route == Screen.NotesList.route) return
+    if (expectedRoute != null && current.destination.route != expectedRoute) return
+    if (!current.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+    if (previousBackStackEntry != null) {
+        popBackStack()
     }
 }

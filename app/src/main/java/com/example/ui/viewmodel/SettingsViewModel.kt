@@ -15,8 +15,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val themeMode: StateFlow<String> = repository.themeMode.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "system"
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastThemeMode()
     )
 
     val fontSize: StateFlow<String> = repository.fontSize.stateIn(
@@ -27,20 +27,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val appLockEnabled: StateFlow<Boolean> = repository.appLockEnabled.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastAppLockEnabled()
     )
 
     val lockType: StateFlow<String> = repository.lockType.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "none"
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastLockType()
     )
 
     val appLockPin: StateFlow<String> = repository.appLockPin.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ""
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastAppLockPin()
     )
 
     val autoLockMinutes: StateFlow<Int> = repository.autoLockMinutes.stateIn(
@@ -52,19 +52,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val securityQuestion: StateFlow<String> = repository.securityQuestion.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "What is your favorite book?"
+        initialValue = repository.getFastSecurityQuestion()
     )
 
     val securityAnswer: StateFlow<String> = repository.securityAnswer.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ""
+        initialValue = repository.getFastSecurityAnswer()
     )
 
     val protectedNotesPassword: StateFlow<String> = repository.protectedNotesPassword.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "1234"
+        initialValue = repository.getFastProtectedNotesPassword()
     )
 
     val userName: StateFlow<String> = repository.userName.stateIn(
@@ -94,19 +94,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val driveFolderName: StateFlow<String> = repository.driveFolderName.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "My Drive / MyNotes_Backups /"
-    )
-
-    val driveFolderUri: StateFlow<String> = repository.driveFolderUri.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ""
-    )
-
-    val autoBackupEnabled: StateFlow<Boolean> = repository.autoBackupEnabled.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = true
+        initialValue = "MyNotesBackups"
     )
 
     val driveFolderSelected: StateFlow<Boolean> = repository.driveFolderSelected.stateIn(
@@ -118,19 +106,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val isDataDirty: StateFlow<Boolean> = repository.isDataDirty.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
+        initialValue = repository.getFastIsDataDirty()
     )
 
     val lastBackupDateString: StateFlow<String> = repository.lastBackupDateString.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = ""
-    )
-
-    val lastRotatingSlot: StateFlow<Int> = repository.lastRotatingSlot.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0
     )
 
     val schemaVersion: StateFlow<Int> = repository.schemaVersion.stateIn(
@@ -141,32 +123,32 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val accentColor: StateFlow<String> = repository.accentColor.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "indigo"
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastAccentColor()
     )
 
     val cardDensity: StateFlow<String> = repository.cardDensity.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "comfortable"
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastCardDensity()
     )
 
     val autoLockSeconds: StateFlow<Int> = repository.autoLockSeconds.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastAutoLockSeconds()
     )
 
     val hapticsEnabled: StateFlow<Boolean> = repository.hapticsEnabled.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = true
+        started = SharingStarted.Eagerly,
+        initialValue = repository.getFastHapticsEnabled()
     )
 
     val onboardingState: StateFlow<Boolean?> = repository.onboardingCompleted.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = null
+        initialValue = repository.getFastOnboardingCompletedOrNull()
     )
 
     fun setThemeMode(mode: String) {
@@ -240,27 +222,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setDriveFolderUri(uriString: String) {
-        viewModelScope.launch {
-            repository.setDriveFolderUri(uriString)
-        }
-    }
-
-    fun setAutoBackupEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setAutoBackupEnabled(enabled)
-        }
-    }
-
     fun updateLastBackupTime(time: Long) {
         viewModelScope.launch {
             repository.updateLastBackupTime(time)
-        }
-    }
-
-    fun setLastRotatingSlot(slot: Int) {
-        viewModelScope.launch {
-            repository.setLastRotatingSlot(slot)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,12 +111,21 @@ fun SettingsScreen(
     var questionInput by remember(securityQuestion) { mutableStateOf(securityQuestion) }
     var answerInput by remember(securityAnswer) { mutableStateOf(securityAnswer) }
 
+    var hasNavigatedBack by remember { mutableStateOf(false) }
+    val safeBack: () -> Unit = {
+        if (!hasNavigatedBack) {
+            hasNavigatedBack = true
+            onBack()
+        }
+    }
+    BackHandler(onBack = safeBack)
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back")) {
+                    IconButton(onClick = safeBack, modifier = Modifier.testTag("settings_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },

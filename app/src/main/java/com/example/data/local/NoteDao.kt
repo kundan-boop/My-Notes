@@ -13,11 +13,20 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE isTrashed = 0 AND isArchived = 0 ORDER BY isPinned DESC, updatedAt DESC")
     fun getActiveNotes(): Flow<List<NoteEntity>>
 
+    @Query("SELECT * FROM notes WHERE isTrashed = 0 AND isArchived = 0 ORDER BY isPinned DESC, updatedAt DESC")
+    suspend fun getActiveNotesSync(): List<NoteEntity>
+
     @Query("SELECT * FROM notes WHERE isTrashed = 0 AND isArchived = 1 ORDER BY updatedAt DESC")
     fun getArchivedNotes(): Flow<List<NoteEntity>>
 
+    @Query("SELECT * FROM notes WHERE isTrashed = 0 AND isArchived = 1 ORDER BY updatedAt DESC")
+    suspend fun getArchivedNotesSync(): List<NoteEntity>
+
     @Query("SELECT * FROM notes WHERE isTrashed = 1 ORDER BY trashedAt DESC")
     fun getTrashedNotes(): Flow<List<NoteEntity>>
+
+    @Query("SELECT * FROM notes WHERE isTrashed = 1 ORDER BY trashedAt DESC")
+    suspend fun getTrashedNotesSync(): List<NoteEntity>
 
     @Query("SELECT * FROM notes WHERE isTrashed = 0 AND isArchived = 0 AND reminderAt IS NOT NULL AND reminderAt > :now ORDER BY reminderAt ASC")
     fun getUpcomingReminders(now: Long = System.currentTimeMillis()): Flow<List<NoteEntity>>

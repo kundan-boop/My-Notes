@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.cache.PreloadedNotePreview
 import com.example.data.local.Converters
 import com.example.data.local.NoteEntity
 import com.example.ui.theme.NoteColors
@@ -83,6 +84,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val CARD_REMINDER_DATE_FORMAT by lazy {
+    SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault())
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -95,6 +100,7 @@ fun NoteCard(
     hapticsEnabled: Boolean = true,
     searchQuery: String = "",
     folderName: String? = null,
+    preloadedPreview: PreloadedNotePreview? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
@@ -134,17 +140,22 @@ fun NoteCard(
     }
 
     val isMasked = note.isProtected && !isUnlocked
+    val matchingPreview = preloadedPreview?.takeIf { it.updatedAt == note.updatedAt }
 
-    val checklistItems = remember(note.checklistJson) {
-        Converters.jsonToChecklist(note.checklistJson)
+    val checklistItems = remember(note.checklistJson, matchingPreview) {
+        matchingPreview?.checklistItems ?: Converters.jsonToChecklist(note.checklistJson)
     }
 
-    val tagNames = remember(note.tagsJson) {
-        Converters.jsonToStringList(note.tagsJson)
+    val tagNames = remember(note.tagsJson, matchingPreview) {
+        matchingPreview?.tagNames ?: Converters.jsonToStringList(note.tagsJson)
     }
 
-    val attachmentPaths = remember(note.attachmentsJson) {
-        Converters.jsonToStringList(note.attachmentsJson)
+    val attachmentPaths = remember(note.attachmentsJson, matchingPreview) {
+        matchingPreview?.attachmentPaths ?: Converters.jsonToStringList(note.attachmentsJson)
+    }
+
+    val existingAttachmentFiles = remember(attachmentPaths) {
+        attachmentPaths.take(3).map { File(it) }.filter { it.exists() }
     }
 
     Card(
@@ -202,9 +213,12 @@ fun NoteCard(
                         note.title.isNotBlank() -> note.title
                         else -> "Untitled Note"
                     }
+                    val titleAnnotated = remember(displayTitle, searchQuery) {
+                        highlightQuery(displayTitle, searchQuery)
+                    }
 
                     Text(
-                        text = highlightQuery(displayTitle, searchQuery),
+                        text = titleAnnotated,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = textColor,
                         maxLines = 1,
@@ -393,28 +407,25 @@ fun NoteCard(
                 }
             } else {
                 // Image Preview Grid
-                if (attachmentPaths.isNotEmpty() && !isCompact) {
+                if (existingAttachmentFiles.isNotEmpty() && !isCompact) {
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        attachmentPaths.take(3).forEach { path ->
-                            val file = File(path)
-                            if (file.exists()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(file)
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = "Attachment preview",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
-                            }
+                        existingAttachmentFiles.forEach { file ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(file)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Attachment preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                            )
                         }
                     }
                 }
@@ -446,14 +457,20 @@ fun NoteCard(
                     }
                 }
 
-                // Rich Text Content Preview (with search highlight when searching)
-                if (note.content.isNotBlank() && RichTextRenderer.stripHtml(note.content).isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    val previewText = if (searchQuery.isNotBlank()) {
-                        highlightQuery(RichTextRenderer.stripHtml(note.content), searchQuery)
+                // Rich Text Content Preview (preloaded & memoized, with search highlight when searching)
+                val previewText = remember(note.content, note.updatedAt, searchQuery, matchingPreview, textColor) {
+                    if (note.content.isBlank()) {
+                        AnnotatedString("")
+                    } else if (searchQuery.isNotBlank()) {
+                        val plain = matchingPreview?.plainBody ?: RichTextRenderer.stripHtmlPreview(note.content)
+                        if (plain.isBlank()) AnnotatedString("") else highlightQuery(plain, searchQuery)
                     } else {
-                        RichTextRenderer.parseRichText(note.content, textColor)
+                        val rich = matchingPreview?.richBody ?: RichTextRenderer.parseRichText(note.content, Color.Unspecified)
+                        if (rich.text.isBlank()) AnnotatedString("") else rich
                     }
+                }
+                if (previewText.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = previewText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -469,6 +486,9 @@ fun NoteCard(
                     Spacer(Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         checklistItems.take(maxCheckPreview).forEach { item ->
+                            val itemAnnotated = remember(item.text, searchQuery) {
+                                highlightQuery(item.text, searchQuery)
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
@@ -481,7 +501,7 @@ fun NoteCard(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = highlightQuery(item.text, searchQuery),
+                                    text = itemAnnotated,
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None
                                     ),
@@ -535,7 +555,11 @@ fun NoteCard(
                     }
 
                     if (note.reminderAt != null) {
-                        val sdf = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault())
+                        val reminderFormatted = remember(note.reminderAt) {
+                            synchronized(CARD_REMINDER_DATE_FORMAT) {
+                                CARD_REMINDER_DATE_FORMAT.format(Date(note.reminderAt))
+                            }
+                        }
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
@@ -547,12 +571,12 @@ fun NoteCard(
                                 Icon(
                                     if (note.reminderRepeat != "none") Icons.Default.Repeat else Icons.Default.Notifications,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(10.dp)
+                                    modifier = Modifier.size(10.dp),
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Text(
-                                    text = sdf.format(Date(note.reminderAt)),
+                                    text = reminderFormatted,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )

@@ -186,10 +186,15 @@ class BackupService private constructor(private val appContext: Context) {
 
     // A2 Trigger 1: Debounced 10s after last create/edit/delete/restore event
     fun notifyDataChanged() {
+        val wasDirty = SettingsRepository.isDirtyInMemory || _status.value.isDirty
         SettingsRepository.isDirtyInMemory = true
-        scope.launch {
-            settingsRepo.setDataDirty(true)
-            syncSnapshotFromPrefs()
+        if (!_status.value.isDirty) {
+            updateStatus { it.copy(isDirty = true) }
+        }
+        if (!wasDirty) {
+            scope.launch {
+                settingsRepo.setDataDirty(true)
+            }
         }
         debounceJob?.cancel()
         debounceJob = scope.launch {

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,13 +60,21 @@ fun TrashScreen(
 ) {
     val trashedNotes by viewModel.trashedNotes.collectAsState()
     var showEmptyTrashDialog by remember { mutableStateOf(false) }
+    var hasNavigatedBack by remember { mutableStateOf(false) }
+    val safeBack: () -> Unit = {
+        if (!hasNavigatedBack) {
+            hasNavigatedBack = true
+            onBack()
+        }
+    }
+    BackHandler(onBack = safeBack)
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Trash", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("trash_back")) {
+                    IconButton(onClick = safeBack, modifier = Modifier.testTag("trash_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },

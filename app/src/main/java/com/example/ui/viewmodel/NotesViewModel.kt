@@ -13,6 +13,8 @@ import com.example.data.backup.DraftRecoveryData
 import com.example.data.backup.DraftRecoveryManager
 import com.example.data.backup.RestoreMode
 import com.example.data.backup.RestorePreview
+import com.example.data.cache.PreloadedNotePreview
+import com.example.data.cache.PreloadedNotesCache
 import com.example.data.local.AppDatabase
 import com.example.data.local.Converters
 import com.example.data.local.FolderEntity
@@ -26,7 +28,9 @@ import com.example.util.AudioPlayer
 import com.example.util.AudioRecorder
 import com.example.util.ImageUtils
 import com.example.util.ReminderScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,15 +41,23 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class NotesViewModel(application: Application) : AndroidViewModel(application) {
+
+    init {
+        PreloadedNotesCache.preloadAsync(application)
+    }
 
     private val db = AppDatabase.getDatabase(application)
     val settingsRepository = SettingsRepository(application)
@@ -60,23 +72,29 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         noteTemplateDao = db.noteTemplateDao()
     )
 
+    private val noteLookupCache = ConcurrentHashMap<String, NoteEntity>()
+    val preloadedPreviews: StateFlow<Map<String, PreloadedNotePreview>> = PreloadedNotesCache.previews
+
+    private val _hasLoadedNotes = MutableStateFlow(PreloadedNotesCache.isLoaded)
+    val hasLoadedNotes: StateFlow<Boolean> = _hasLoadedNotes.asStateFlow()
+
     val backupStatus: StateFlow<BackupStatusSnapshot> = backupService.status
 
     val isDataDirty: StateFlow<Boolean> = settingsRepository.isDataDirty.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
+        started = SharingStarted.Eagerly,
+        initialValue = settingsRepository.getFastIsDataDirty()
     )
 
     val driveFolderSelected: StateFlow<Boolean> = settingsRepository.driveFolderSelected.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = false
     )
 
     val lastBackupDateString: StateFlow<String> = settingsRepository.lastBackupDateString.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = ""
     )
 
@@ -95,49 +113,49 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     val sortOrder: StateFlow<String> = settingsRepository.sortOrder.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "modified"
+        started = SharingStarted.Eagerly,
+        initialValue = settingsRepository.getFastSortOrder()
     )
 
     val recentSearches: StateFlow<List<String>> = settingsRepository.recentSearches.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
     val savedSearches: StateFlow<List<String>> = settingsRepository.savedSearches.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
     val viewMode: StateFlow<String> = settingsRepository.viewMode.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "grid"
+        started = SharingStarted.Eagerly,
+        initialValue = settingsRepository.getFastViewMode()
     )
 
     val allTags: StateFlow<List<TagEntity>> = repository.allTags.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
+        started = SharingStarted.Eagerly,
+        initialValue = PreloadedNotesCache.tagsSnapshot
     )
 
     val allFolders: StateFlow<List<FolderEntity>> = repository.allFolders.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
+        started = SharingStarted.Eagerly,
+        initialValue = PreloadedNotesCache.foldersSnapshot
     )
 
     val allTemplates: StateFlow<List<NoteTemplateEntity>> = repository.allTemplates.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
+        started = SharingStarted.Eagerly,
+        initialValue = PreloadedNotesCache.templatesSnapshot
     )
 
     val pinnedOrder: StateFlow<List<List<String>>> = settingsRepository.pinnedOrder.map { listOf(it) }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
@@ -170,9 +188,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     @OptIn(FlowPreview::class)
     val activeNotes: StateFlow<List<NoteEntity>> = searchQuery
-        .debounce(180)
+        .debounce { if (it.isBlank()) 0L else 60L }
+        .distinctUntilChanged()
         .flatMapLatest { query ->
             if (query.isNotBlank()) repository.searchNotes(query) else repository.activeNotes
+        }
+        .onEach { list ->
+            list.forEach { noteLookupCache[it.id] = it }
+            _hasLoadedNotes.value = true
         }
         .combine(combine(filterStage1, filterStage2) { a, b -> Pair(a, b) }) { notes, (fa, fb) ->
             val now = System.currentTimeMillis()
@@ -218,33 +241,51 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             pinned + others
-        }.stateIn(
+        }
+        .flowOn(Dispatchers.Default)
+        .onEach { filtered ->
+            viewModelScope.launch(Dispatchers.Default) {
+                PreloadedNotesCache.updateSnapshotsAndPrecompute(filtered)
+            }
+        }
+        .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
+            started = SharingStarted.Eagerly,
+            initialValue = PreloadedNotesCache.activeNotesSnapshot
         )
 
-    val archivedNotes: StateFlow<List<NoteEntity>> = repository.archivedNotes.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val archivedNotes: StateFlow<List<NoteEntity>> = repository.archivedNotes
+        .onEach { list ->
+            list.forEach { noteLookupCache[it.id] = it }
+            viewModelScope.launch(Dispatchers.Default) {
+                PreloadedNotesCache.updateSnapshotsAndPrecompute(list)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = PreloadedNotesCache.archivedNotesSnapshot
+        )
 
-    val trashedNotes: StateFlow<List<NoteEntity>> = repository.trashedNotes.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val trashedNotes: StateFlow<List<NoteEntity>> = repository.trashedNotes
+        .onEach { list ->
+            list.forEach { noteLookupCache[it.id] = it }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = PreloadedNotesCache.trashedNotesSnapshot
+        )
 
     val upcomingReminders: StateFlow<List<NoteEntity>> = repository.upcomingReminders.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
     val allReminders: StateFlow<List<NoteEntity>> = repository.allRemindersFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
@@ -253,8 +294,33 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     val unlockedNoteIds = MutableStateFlow<Set<String>>(emptySet())
 
-    fun unlockProtectedNote(noteId: String) {
-        unlockedNoteIds.value = unlockedNoteIds.value + noteId
+    fun getCachedNote(noteId: String): NoteEntity? {
+        return noteLookupCache[noteId]
+            ?: PreloadedNotesCache.getNote(noteId)
+            ?: activeNotes.value.find { it.id == noteId }
+            ?: archivedNotes.value.find { it.id == noteId }
+            ?: trashedNotes.value.find { it.id == noteId }
+    }
+
+    fun saveNoteImmediateAsync(note: NoteEntity) {
+        noteLookupCache[note.id] = note
+        PreloadedNotesCache.putNote(note)
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            repository.saveNote(note)
+        }
+    }
+
+    fun deleteEmptyNoteAsync(noteId: String) {
+        noteLookupCache.remove(noteId)
+        PreloadedNotesCache.removeNote(noteId)
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            repository.deletePermanently(noteId)
+        }
+    }
+
+    fun updateNoteColorFast(note: NoteEntity, colorId: String) {
+        val updated = note.copy(colorHex = colorId, updatedAt = System.currentTimeMillis())
+        saveNoteImmediateAsync(updated)
     }
 
     fun unlockNote(noteId: String) {
@@ -288,7 +354,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.purgeOldTrashedNotes()
             repository.seedBuiltInTemplatesIfEmpty()
             checkPendingDraftRecovery()
@@ -338,8 +404,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         DraftRecoveryManager.clearDraft(getApplication())
         _pendingDraftRecovery.value = null
     }
-
-    fun checkAndRunAutoDailyBackup() = backupService.checkDailySafetyBackup()
 
     fun performAutoBackupIfDirty() = backupService.backupOnBackgroundIfDirty()
 

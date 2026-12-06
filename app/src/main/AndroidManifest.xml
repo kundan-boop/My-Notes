@@ -18,6 +18,7 @@
     </queries>
 
     <application
+        android:name=".MyNotesApplication"
         android:allowBackup="true"
         android:restoreAnyVersion="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

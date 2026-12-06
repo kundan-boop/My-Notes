@@ -204,6 +204,13 @@ data class RestorePreview(
     val rawBytes: ByteArray? = null
 )
 
+data class BackupDataDto(
+    val appVersion: String = "2.0",
+    val exportedAt: Long = System.currentTimeMillis(),
+    val notes: List<BackupNoteDto>,
+    val tags: List<TagEntity>
+)
+
 data class DraftRecoveryData(
     val noteId: String,
     val isNewNote: Boolean,

@@ -10,17 +10,23 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.File
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "user_settings")
 
 class SettingsRepository(private val context: Context) {
 
+    private val fastPrefs by lazy {
+        context.applicationContext.getSharedPreferences("mynotes_fast_prefs", Context.MODE_PRIVATE)
+    }
+
     companion object {
         val KEY_VIEW_MODE = stringPreferencesKey("view_mode") // "grid" or "list"
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode") // "system", "light", "dark"
         val KEY_FONT_SIZE = stringPreferencesKey("font_size") // "small", "medium", "large"
-        
+
         // App Lock & Biometrics
         val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val KEY_LOCK_TYPE = stringPreferencesKey("lock_type") // "none", "pin", "biometric"
@@ -39,10 +45,7 @@ class SettingsRepository(private val context: Context) {
         // Rotating Google Drive / Cloud Backup & Local SAF Backup
         val KEY_LAST_BACKUP_TIME = longPreferencesKey("last_backup_time")
         val KEY_DRIVE_FOLDER_NAME = stringPreferencesKey("drive_folder_name")
-        val KEY_DRIVE_FOLDER_URI = stringPreferencesKey("drive_folder_uri")
         val KEY_DRIVE_FOLDER_SELECTED = booleanPreferencesKey("drive_folder_selected")
-        val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
-        val KEY_LAST_ROTATING_SLOT = intPreferencesKey("last_rotating_slot")
         val KEY_LAST_BACKUP_DATE_STRING = stringPreferencesKey("last_backup_date_string")
         val KEY_IS_DATA_DIRTY = booleanPreferencesKey("is_data_dirty")
         val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
@@ -78,10 +81,82 @@ class SettingsRepository(private val context: Context) {
 
         @Volatile
         var isDirtyInMemory: Boolean = false
+
+        private const val FAST_VIEW_MODE = "view_mode"
+        private const val FAST_THEME_MODE = "theme_mode"
+        private const val FAST_ACCENT_COLOR = "accent_color"
+        private const val FAST_CARD_DENSITY = "card_density"
+        private const val FAST_HAPTICS = "haptics_enabled"
+        private const val FAST_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val FAST_LOCK_TYPE = "lock_type"
+        private const val FAST_APP_LOCK_PIN = "app_lock_pin"
+        private const val FAST_AUTO_LOCK_SECONDS = "auto_lock_seconds"
+        private const val FAST_SORT_ORDER = "sort_order"
+        private const val FAST_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val FAST_PROTECTED_PASSWORD = "protected_notes_password"
+        private const val FAST_SECURITY_QUESTION = "security_question"
+        private const val FAST_SECURITY_ANSWER = "security_answer"
+        private const val FAST_IS_DATA_DIRTY = "is_data_dirty"
+    }
+
+    // Synchronous fast-path readers for frame-0 startup without waiting for DataStore
+    fun getFastViewMode(): String = fastPrefs.getString(FAST_VIEW_MODE, "grid") ?: "grid"
+    fun getFastThemeMode(): String = fastPrefs.getString(FAST_THEME_MODE, "system") ?: "system"
+    fun getFastAccentColor(): String = fastPrefs.getString(FAST_ACCENT_COLOR, "indigo") ?: "indigo"
+    fun getFastCardDensity(): String = fastPrefs.getString(FAST_CARD_DENSITY, "comfortable") ?: "comfortable"
+    fun getFastHapticsEnabled(): Boolean = fastPrefs.getBoolean(FAST_HAPTICS, true)
+    fun getFastAppLockEnabled(): Boolean = fastPrefs.getBoolean(FAST_APP_LOCK_ENABLED, false)
+    fun getFastLockType(): String = fastPrefs.getString(FAST_LOCK_TYPE, if (getFastAppLockEnabled()) "pin" else "none") ?: "none"
+    fun getFastAppLockPin(): String = fastPrefs.getString(FAST_APP_LOCK_PIN, "") ?: ""
+    fun getFastAutoLockSeconds(): Int = fastPrefs.getInt(FAST_AUTO_LOCK_SECONDS, 0)
+    fun getFastSortOrder(): String = fastPrefs.getString(FAST_SORT_ORDER, "modified") ?: "modified"
+    fun getFastProtectedNotesPassword(): String = fastPrefs.getString(FAST_PROTECTED_PASSWORD, getFastAppLockPin().ifBlank { "1234" }) ?: "1234"
+    fun getFastSecurityQuestion(): String = fastPrefs.getString(FAST_SECURITY_QUESTION, "What is your favorite book?") ?: "What is your favorite book?"
+    fun getFastSecurityAnswer(): String = fastPrefs.getString(FAST_SECURITY_ANSWER, "") ?: ""
+    fun getFastIsDataDirty(): Boolean = isDirtyInMemory || fastPrefs.getBoolean(FAST_IS_DATA_DIRTY, false)
+
+    fun getFastOnboardingCompletedOrNull(): Boolean? {
+        if (fastPrefs.contains(FAST_ONBOARDING_COMPLETED)) {
+            return fastPrefs.getBoolean(FAST_ONBOARDING_COMPLETED, false)
+        }
+        val dsFile = File(context.applicationContext.filesDir, "datastore/user_settings.preferences_pb")
+        return if (!dsFile.exists()) false else null
+    }
+
+    private fun mirrorSnapshotToFastPrefs(prefs: Preferences) {
+        val lockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false
+        val lockTypeVal = prefs[KEY_LOCK_TYPE] ?: if (lockEnabled) "pin" else "none"
+        val pinVal = prefs[KEY_APP_LOCK_PIN] ?: ""
+        val dirtyVal = prefs[KEY_IS_DATA_DIRTY] ?: false
+        isDirtyInMemory = isDirtyInMemory || dirtyVal
+        fastPrefs.edit()
+            .putString(FAST_VIEW_MODE, prefs[KEY_VIEW_MODE] ?: "grid")
+            .putString(FAST_THEME_MODE, prefs[KEY_THEME_MODE] ?: "system")
+            .putString(FAST_ACCENT_COLOR, prefs[KEY_ACCENT_COLOR] ?: "indigo")
+            .putString(FAST_CARD_DENSITY, prefs[KEY_CARD_DENSITY] ?: "comfortable")
+            .putBoolean(FAST_HAPTICS, prefs[KEY_HAPTICS_ENABLED] ?: true)
+            .putBoolean(FAST_APP_LOCK_ENABLED, lockEnabled)
+            .putString(FAST_LOCK_TYPE, lockTypeVal)
+            .putString(FAST_APP_LOCK_PIN, pinVal)
+            .putInt(FAST_AUTO_LOCK_SECONDS, prefs[KEY_AUTO_LOCK_SECONDS] ?: 0)
+            .putString(FAST_SORT_ORDER, prefs[KEY_SORT_ORDER] ?: "modified")
+            .putBoolean(FAST_ONBOARDING_COMPLETED, prefs[KEY_ONBOARDING_COMPLETED] ?: false)
+            .putString(FAST_PROTECTED_PASSWORD, prefs[KEY_PROTECTED_NOTES_PASSWORD] ?: pinVal.ifBlank { "1234" })
+            .putString(FAST_SECURITY_QUESTION, prefs[KEY_SECURITY_QUESTION] ?: "What is your favorite book?")
+            .putString(FAST_SECURITY_ANSWER, prefs[KEY_SECURITY_ANSWER] ?: "")
+            .putBoolean(FAST_IS_DATA_DIRTY, dirtyVal)
+            .apply()
+    }
+
+    suspend fun warmUpIfNeeded() {
+        val prefs = context.dataStore.data.first()
+        mirrorSnapshotToFastPrefs(prefs)
     }
 
     val isDataDirty: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_IS_DATA_DIRTY] ?: isDirtyInMemory
+        val dirty = prefs[KEY_IS_DATA_DIRTY] ?: isDirtyInMemory
+        fastPrefs.edit().putBoolean(FAST_IS_DATA_DIRTY, dirty).apply()
+        dirty
     }
 
     val driveFolderSelected: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -93,11 +168,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     val viewMode: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_VIEW_MODE] ?: "grid"
+        val v = prefs[KEY_VIEW_MODE] ?: "grid"
+        fastPrefs.edit().putString(FAST_VIEW_MODE, v).apply()
+        v
     }
 
     val themeMode: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_THEME_MODE] ?: "system"
+        val v = prefs[KEY_THEME_MODE] ?: "system"
+        fastPrefs.edit().putString(FAST_THEME_MODE, v).apply()
+        v
     }
 
     val fontSize: Flow<String> = context.dataStore.data.map { prefs ->
@@ -105,15 +184,21 @@ class SettingsRepository(private val context: Context) {
     }
 
     val appLockEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_APP_LOCK_ENABLED] ?: false
+        val v = prefs[KEY_APP_LOCK_ENABLED] ?: false
+        fastPrefs.edit().putBoolean(FAST_APP_LOCK_ENABLED, v).apply()
+        v
     }
 
     val lockType: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_LOCK_TYPE] ?: if (prefs[KEY_APP_LOCK_ENABLED] == true) "pin" else "none"
+        val v = prefs[KEY_LOCK_TYPE] ?: if (prefs[KEY_APP_LOCK_ENABLED] == true) "pin" else "none"
+        fastPrefs.edit().putString(FAST_LOCK_TYPE, v).apply()
+        v
     }
 
     val appLockPin: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_APP_LOCK_PIN] ?: ""
+        val v = prefs[KEY_APP_LOCK_PIN] ?: ""
+        fastPrefs.edit().putString(FAST_APP_LOCK_PIN, v).apply()
+        v
     }
 
     val autoLockMinutes: Flow<Int> = context.dataStore.data.map { prefs ->
@@ -121,15 +206,21 @@ class SettingsRepository(private val context: Context) {
     }
 
     val securityQuestion: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_SECURITY_QUESTION] ?: "What is your favorite book?"
+        val v = prefs[KEY_SECURITY_QUESTION] ?: "What is your favorite book?"
+        fastPrefs.edit().putString(FAST_SECURITY_QUESTION, v).apply()
+        v
     }
 
     val securityAnswer: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_SECURITY_ANSWER] ?: ""
+        val v = prefs[KEY_SECURITY_ANSWER] ?: ""
+        fastPrefs.edit().putString(FAST_SECURITY_ANSWER, v).apply()
+        v
     }
 
     val protectedNotesPassword: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_PROTECTED_NOTES_PASSWORD] ?: (prefs[KEY_APP_LOCK_PIN] ?: "1234")
+        val v = prefs[KEY_PROTECTED_NOTES_PASSWORD] ?: (prefs[KEY_APP_LOCK_PIN] ?: "1234")
+        fastPrefs.edit().putString(FAST_PROTECTED_PASSWORD, v).apply()
+        v
     }
 
     val pinnedOrder: Flow<List<String>> = context.dataStore.data.map { prefs ->
@@ -155,18 +246,6 @@ class SettingsRepository(private val context: Context) {
 
     val driveFolderName: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[KEY_DRIVE_FOLDER_NAME] ?: "MyNotesBackups"
-    }
-
-    val driveFolderUri: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_DRIVE_FOLDER_URI] ?: ""
-    }
-
-    val autoBackupEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_AUTO_BACKUP_ENABLED] ?: true
-    }
-
-    val lastRotatingSlot: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[KEY_LAST_ROTATING_SLOT] ?: 0
     }
 
     val schemaVersion: Flow<Int> = context.dataStore.data.map { prefs ->
@@ -234,7 +313,9 @@ class SettingsRepository(private val context: Context) {
     }
 
     val sortOrder: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_SORT_ORDER] ?: "modified"
+        val v = prefs[KEY_SORT_ORDER] ?: "modified"
+        fastPrefs.edit().putString(FAST_SORT_ORDER, v).apply()
+        v
     }
 
     val recentSearches: Flow<List<String>> = context.dataStore.data.map { prefs ->
@@ -248,30 +329,42 @@ class SettingsRepository(private val context: Context) {
     }
 
     val accentColor: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_ACCENT_COLOR] ?: "indigo"
+        val v = prefs[KEY_ACCENT_COLOR] ?: "indigo"
+        fastPrefs.edit().putString(FAST_ACCENT_COLOR, v).apply()
+        v
     }
 
     val cardDensity: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_CARD_DENSITY] ?: "comfortable"
+        val v = prefs[KEY_CARD_DENSITY] ?: "comfortable"
+        fastPrefs.edit().putString(FAST_CARD_DENSITY, v).apply()
+        v
     }
 
     val autoLockSeconds: Flow<Int> = context.dataStore.data.map { prefs ->
-        prefs[KEY_AUTO_LOCK_SECONDS] ?: 0
+        val v = prefs[KEY_AUTO_LOCK_SECONDS] ?: 0
+        fastPrefs.edit().putInt(FAST_AUTO_LOCK_SECONDS, v).apply()
+        v
     }
 
     val hapticsEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_HAPTICS_ENABLED] ?: true
+        val v = prefs[KEY_HAPTICS_ENABLED] ?: true
+        fastPrefs.edit().putBoolean(FAST_HAPTICS, v).apply()
+        v
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_ONBOARDING_COMPLETED] ?: false
+        val v = prefs[KEY_ONBOARDING_COMPLETED] ?: false
+        fastPrefs.edit().putBoolean(FAST_ONBOARDING_COMPLETED, v).apply()
+        v
     }
 
     suspend fun setViewMode(mode: String) {
+        fastPrefs.edit().putString(FAST_VIEW_MODE, mode).apply()
         context.dataStore.edit { prefs -> prefs[KEY_VIEW_MODE] = mode }
     }
 
     suspend fun setThemeMode(mode: String) {
+        fastPrefs.edit().putString(FAST_THEME_MODE, mode).apply()
         context.dataStore.edit { prefs -> prefs[KEY_THEME_MODE] = mode }
     }
 
@@ -280,6 +373,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
+        fastPrefs.edit().putBoolean(FAST_APP_LOCK_ENABLED, enabled).apply()
         context.dataStore.edit { prefs ->
             prefs[KEY_APP_LOCK_ENABLED] = enabled
             if (!enabled) prefs[KEY_LOCK_TYPE] = "none"
@@ -290,6 +384,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setLockType(type: String) {
+        fastPrefs.edit()
+            .putString(FAST_LOCK_TYPE, type)
+            .putBoolean(FAST_APP_LOCK_ENABLED, type != "none")
+            .apply()
         context.dataStore.edit { prefs ->
             prefs[KEY_LOCK_TYPE] = type
             prefs[KEY_APP_LOCK_ENABLED] = (type != "none")
@@ -297,6 +395,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAppLockPin(pin: String) {
+        fastPrefs.edit().putString(FAST_APP_LOCK_PIN, pin).apply()
         context.dataStore.edit { prefs -> prefs[KEY_APP_LOCK_PIN] = pin }
     }
 
@@ -305,6 +404,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setSecurityQuestionAndAnswer(question: String, answer: String) {
+        fastPrefs.edit()
+            .putString(FAST_SECURITY_QUESTION, question)
+            .putString(FAST_SECURITY_ANSWER, answer)
+            .apply()
         context.dataStore.edit { prefs ->
             prefs[KEY_SECURITY_QUESTION] = question
             prefs[KEY_SECURITY_ANSWER] = answer
@@ -312,6 +415,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setProtectedNotesPassword(password: String) {
+        fastPrefs.edit().putString(FAST_PROTECTED_PASSWORD, password).apply()
         context.dataStore.edit { prefs -> prefs[KEY_PROTECTED_NOTES_PASSWORD] = password }
     }
 
@@ -331,14 +435,6 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[KEY_DRIVE_FOLDER_NAME] = name }
     }
 
-    suspend fun setDriveFolderUri(uriString: String) {
-        context.dataStore.edit { prefs -> prefs[KEY_DRIVE_FOLDER_URI] = uriString }
-    }
-
-    suspend fun setAutoBackupEnabled(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[KEY_AUTO_BACKUP_ENABLED] = enabled }
-    }
-
     suspend fun setDriveFolderSelected(selected: Boolean) {
         context.dataStore.edit { prefs -> prefs[KEY_DRIVE_FOLDER_SELECTED] = selected }
     }
@@ -349,15 +445,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDataDirty(isDirty: Boolean) {
         isDirtyInMemory = isDirty
+        fastPrefs.edit().putBoolean(FAST_IS_DATA_DIRTY, isDirty).apply()
         context.dataStore.edit { prefs -> prefs[KEY_IS_DATA_DIRTY] = isDirty }
-    }
-
-    fun markDataDirtyFast() {
-        isDirtyInMemory = true
-    }
-
-    suspend fun setLastRotatingSlot(slot: Int) {
-        context.dataStore.edit { prefs -> prefs[KEY_LAST_ROTATING_SLOT] = slot }
     }
 
     suspend fun setPinnedOrder(orderedIds: List<String>) {
@@ -426,6 +515,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setSortOrder(order: String) {
+        fastPrefs.edit().putString(FAST_SORT_ORDER, order).apply()
         context.dataStore.edit { prefs -> prefs[KEY_SORT_ORDER] = order }
     }
 
@@ -469,22 +559,27 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAccentColor(accent: String) {
+        fastPrefs.edit().putString(FAST_ACCENT_COLOR, accent).apply()
         context.dataStore.edit { prefs -> prefs[KEY_ACCENT_COLOR] = accent }
     }
 
     suspend fun setCardDensity(density: String) {
+        fastPrefs.edit().putString(FAST_CARD_DENSITY, density).apply()
         context.dataStore.edit { prefs -> prefs[KEY_CARD_DENSITY] = density }
     }
 
     suspend fun setAutoLockSeconds(seconds: Int) {
+        fastPrefs.edit().putInt(FAST_AUTO_LOCK_SECONDS, seconds).apply()
         context.dataStore.edit { prefs -> prefs[KEY_AUTO_LOCK_SECONDS] = seconds }
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
+        fastPrefs.edit().putBoolean(FAST_HAPTICS, enabled).apply()
         context.dataStore.edit { prefs -> prefs[KEY_HAPTICS_ENABLED] = enabled }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
+        fastPrefs.edit().putBoolean(FAST_ONBOARDING_COMPLETED, completed).apply()
         context.dataStore.edit { prefs -> prefs[KEY_ONBOARDING_COMPLETED] = completed }
     }
 }

@@ -45,8 +45,11 @@ class NotesRepository(
     val allTemplates: Flow<List<NoteTemplateEntity>> = noteTemplateDao?.getAllTemplates() ?: emptyFlow()
 
     private suspend fun notifyDataDirty() {
+        val wasDirty = SettingsRepository.isDirtyInMemory
         SettingsRepository.isDirtyInMemory = true
-        settingsRepository?.setDataDirty(true)
+        if (!wasDirty) {
+            settingsRepository?.setDataDirty(true)
+        }
         onDataChanged?.invoke()
     }
 
@@ -443,12 +446,6 @@ class NotesRepository(
     }
 
     // Backup & Restore helpers
-    suspend fun getAllDataForBackup(): Pair<List<NoteEntity>, List<TagEntity>> {
-        val notes = noteDao.getAllNotesForBackup()
-        val tags = tagDao.getAllTagsSync()
-        return Pair(notes, tags)
-    }
-
     suspend fun getAllDataFullForBackup(): FullBackupData {
         return FullBackupData(
             notes = noteDao.getAllNotesForBackup(),
@@ -457,10 +454,6 @@ class NotesRepository(
             versions = noteVersionDao?.getAllVersionsSync().orEmpty(),
             templates = noteTemplateDao?.getAllTemplatesSync()?.filter { !it.isBuiltIn }.orEmpty()
         )
-    }
-
-    suspend fun restoreDataFromBackup(notes: List<NoteEntity>, tags: List<TagEntity>) {
-        mergeDataFromBackup(notes, tags)
     }
 
     suspend fun mergeDataFromBackup(

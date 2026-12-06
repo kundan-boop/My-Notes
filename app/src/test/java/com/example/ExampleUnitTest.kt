@@ -41,4 +41,24 @@ class ExampleUnitTest {
         assertTrue(parsed.text.contains("Second"))
         assertFalse(parsed.text.contains("<li>"))
     }
+
+    @Test
+    fun testRendererBatchesStyledRuns() {
+        val html = "<b>BoldWord</b> plain <span style=\"color:#EF4444\">RedText</span>"
+        val parsed = RichTextRenderer.parseRichText(html)
+        assertEquals("BoldWord plain RedText", parsed.text)
+        // Batching per style run should produce far fewer spans than 1 span per character
+        assertTrue("Expected batched span count <= 4, got ${parsed.spanStyles.size}", parsed.spanStyles.size <= 4)
+        assertTrue(parsed.spanStyles.any { it.start == 0 && it.end == 8 })
+    }
+
+    @Test
+    fun testStripHtmlPreviewFastPathAndTruncation() {
+        val plain = "Plain text without any tags"
+        assertEquals(plain, RichTextRenderer.stripHtmlPreview(plain, maxChars = 100))
+        val longPlain = "a".repeat(300)
+        assertEquals(120, RichTextRenderer.stripHtmlPreview(longPlain, maxChars = 120).length)
+        val html = "<p><b>Title</b> body content here</p>"
+        assertEquals("Title body", RichTextRenderer.stripHtmlPreview(html, maxChars = 10))
+    }
 }

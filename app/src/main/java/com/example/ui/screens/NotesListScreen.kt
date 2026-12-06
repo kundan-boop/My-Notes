@@ -135,7 +135,6 @@ import com.example.data.backup.BackupEngineState
 import com.example.data.backup.BackupSerializer
 import com.example.data.local.FolderEntity
 import com.example.data.local.NoteEntity
-import com.example.data.repository.SettingsRepository
 import com.example.ui.components.ColorPicker
 import com.example.ui.components.NoteCard
 import com.example.ui.theme.NoteColors
@@ -163,6 +162,8 @@ fun NotesListScreen(
     val context = LocalContext.current
 
     val activeNotes by viewModel.activeNotes.collectAsState()
+    val hasLoadedNotes by viewModel.hasLoadedNotes.collectAsState()
+    val preloadedPreviews by viewModel.preloadedPreviews.collectAsState()
     val viewMode by viewModel.viewMode.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
@@ -186,14 +187,14 @@ fun NotesListScreen(
     val isSelectionMode = selectedNoteIds.isNotEmpty()
     val folderNameMap = remember(allFolders) { allFolders.associate { it.id to it.name } }
 
-    val settingsRepo = remember { SettingsRepository(context) }
+    val settingsRepo = viewModel.settingsRepository
     val haptic = LocalHapticFeedback.current
-    val masterNotesPassword by settingsRepo.protectedNotesPassword.collectAsState(initial = "1234")
-    val appLockPin by settingsRepo.appLockPin.collectAsState(initial = "")
-    val securityQuestion by settingsRepo.securityQuestion.collectAsState(initial = "What is your favorite book?")
-    val securityAnswer by settingsRepo.securityAnswer.collectAsState(initial = "")
-    val cardDensity by settingsRepo.cardDensity.collectAsState(initial = "comfortable")
-    val hapticsEnabled by settingsRepo.hapticsEnabled.collectAsState(initial = true)
+    val masterNotesPassword by settingsRepo.protectedNotesPassword.collectAsState(initial = settingsRepo.getFastProtectedNotesPassword())
+    val appLockPin by settingsRepo.appLockPin.collectAsState(initial = settingsRepo.getFastAppLockPin())
+    val securityQuestion by settingsRepo.securityQuestion.collectAsState(initial = settingsRepo.getFastSecurityQuestion())
+    val securityAnswer by settingsRepo.securityAnswer.collectAsState(initial = settingsRepo.getFastSecurityAnswer())
+    val cardDensity by settingsRepo.cardDensity.collectAsState(initial = settingsRepo.getFastCardDensity())
+    val hapticsEnabled by settingsRepo.hapticsEnabled.collectAsState(initial = settingsRepo.getFastHapticsEnabled())
     val isCompactCards = cardDensity == "compact"
 
     var colorPickNoteId by remember { mutableStateOf<String?>(null) }
@@ -246,8 +247,12 @@ fun NotesListScreen(
         }
     }
 
-    if (isSelectionMode) {
-        BackHandler { viewModel.clearSelection() }
+    BackHandler(enabled = colorPickNoteId != null || drawerState.isOpen || isSelectionMode) {
+        when {
+            colorPickNoteId != null -> colorPickNoteId = null
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            isSelectionMode -> viewModel.clearSelection()
+        }
     }
 
     val pinnedNotes = remember(activeNotes) { activeNotes.filter { it.isPinned } }
@@ -1006,8 +1011,8 @@ fun NotesListScreen(
                         }
                     }
 
-                    // Empty state
-                    if (activeNotes.isEmpty()) {
+                    // Empty state (wait until initial Room query has loaded to avoid empty-list flash)
+                    if (activeNotes.isEmpty() && hasLoadedNotes) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1075,6 +1080,7 @@ fun NotesListScreen(
                                             hapticsEnabled = hapticsEnabled,
                                             searchQuery = searchQuery,
                                             folderName = note.folderId?.let { folderNameMap[it] },
+                                            preloadedPreview = preloadedPreviews[note.id],
                                             onClick = { handleNoteClick(note) },
                                             onLongClick = { viewModel.toggleNoteSelection(note.id) },
                                             onTogglePin = { viewModel.togglePin(note.id) },
@@ -1106,6 +1112,7 @@ fun NotesListScreen(
                                         hapticsEnabled = hapticsEnabled,
                                         searchQuery = searchQuery,
                                         folderName = note.folderId?.let { folderNameMap[it] },
+                                        preloadedPreview = preloadedPreviews[note.id],
                                         onClick = { handleNoteClick(note) },
                                         onLongClick = { viewModel.toggleNoteSelection(note.id) },
                                         onTogglePin = { viewModel.togglePin(note.id) },
@@ -1155,6 +1162,7 @@ fun NotesListScreen(
                                                 hapticsEnabled = hapticsEnabled,
                                                 searchQuery = searchQuery,
                                                 folderName = note.folderId?.let { folderNameMap[it] },
+                                                preloadedPreview = preloadedPreviews[note.id],
                                                 onClick = { handleNoteClick(note) },
                                                 onLongClick = { viewModel.toggleNoteSelection(note.id) },
                                                 onTogglePin = { viewModel.togglePin(note.id) },
@@ -1198,6 +1206,7 @@ fun NotesListScreen(
                                             hapticsEnabled = hapticsEnabled,
                                             searchQuery = searchQuery,
                                             folderName = note.folderId?.let { folderNameMap[it] },
+                                            preloadedPreview = preloadedPreviews[note.id],
                                             onClick = { handleNoteClick(note) },
                                             onLongClick = { viewModel.toggleNoteSelection(note.id) },
                                             onTogglePin = { viewModel.togglePin(note.id) },
@@ -1243,10 +1252,8 @@ fun NotesListScreen(
                                 ColorPicker(
                                     selectedColorId = note.colorHex,
                                     onColorSelected = { newColor ->
-                                        scope.launch {
-                                            viewModel.repository.saveNote(note.copy(colorHex = newColor))
-                                            colorPickNoteId = null
-                                        }
+                                        colorPickNoteId = null
+                                        viewModel.updateNoteColorFast(note, newColor)
                                     }
                                 )
                             }

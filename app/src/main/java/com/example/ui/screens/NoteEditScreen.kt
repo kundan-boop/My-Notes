@@ -95,7 +95,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -140,8 +139,10 @@ import com.example.util.ImageUtils
 import com.example.util.NoteExportHelper
 import com.example.util.RichTextRenderer
 import com.example.util.ShareNoteHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -168,26 +169,54 @@ fun NoteEditScreen(
     val allTags by viewModel.allTags.collectAsState()
     val allFolders by viewModel.allFolders.collectAsState()
 
-    var note by remember { mutableStateOf<NoteEntity?>(null) }
-    var title by remember { mutableStateOf("") }
-    val richEditorState = rememberNativeRichTextEditorState("")
-    var type by remember { mutableStateOf("text") } // "text", "checklist", "voice"
-    var checklistItems by remember { mutableStateOf<List<ChecklistItem>>(emptyList()) }
-    var showChecklistSection by remember { mutableStateOf(false) }
+    val isNewNoteRequest = noteId == "new" || noteId.startsWith("new_")
+    val initialNote = remember(noteId) {
+        if (isNewNoteRequest) {
+            val defaultType = when {
+                noteId.contains("checklist") -> "checklist"
+                noteId.contains("voice") -> "voice"
+                else -> "text"
+            }
+            NoteEntity(
+                id = UUID.randomUUID().toString(),
+                type = defaultType
+            )
+        } else {
+            viewModel.getCachedNote(noteId)
+        }
+    }
+    val initialChecklist = remember(noteId, initialNote?.checklistJson) {
+        initialNote?.let { Converters.jsonToChecklist(it.checklistJson) }.orEmpty()
+    }
+    val initialTags = remember(noteId, initialNote?.tagsJson) {
+        initialNote?.let { Converters.jsonToStringList(it.tagsJson) }.orEmpty()
+    }
+    val initialAttachments = remember(noteId, initialNote?.attachmentsJson) {
+        initialNote?.let { Converters.jsonToStringList(it.attachmentsJson) }.orEmpty()
+    }
+
+    var note by remember(noteId) { mutableStateOf(initialNote) }
+    var title by remember(noteId) { mutableStateOf(initialNote?.title.orEmpty()) }
+    val richEditorState = rememberNativeRichTextEditorState(initialNote?.content.orEmpty())
+    var type by remember(noteId) { mutableStateOf(initialNote?.type ?: "text") } // "text", "checklist", "voice"
+    var checklistItems by remember(noteId) { mutableStateOf(initialChecklist) }
+    var showChecklistSection by remember(noteId) {
+        mutableStateOf(initialChecklist.isNotEmpty() || initialNote?.type == "checklist")
+    }
     var selectedImageIndexForViewer by remember { mutableStateOf<Int?>(null) }
-    var colorHex by remember { mutableStateOf("default") }
-    var tagNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    var folderId by remember { mutableStateOf<String?>(null) }
-    var sortOrderValue by remember { mutableStateOf(0) }
-    var isPinned by remember { mutableStateOf(false) }
-    var isArchived by remember { mutableStateOf(false) }
-    var isProtected by remember { mutableStateOf(false) }
-    var protectedPassword by remember { mutableStateOf<String?>(null) }
-    var reminderAt by remember { mutableStateOf<Long?>(null) }
-    var reminderRepeat by remember { mutableStateOf("none") }
-    var reminderCustomDays by remember { mutableStateOf("") }
-    var attachmentPaths by remember { mutableStateOf<List<String>>(emptyList()) }
-    var audioPath by remember { mutableStateOf<String?>(null) }
+    var colorHex by remember(noteId) { mutableStateOf(initialNote?.colorHex ?: "default") }
+    var tagNames by remember(noteId) { mutableStateOf(initialTags) }
+    var folderId by remember(noteId) { mutableStateOf(initialNote?.folderId) }
+    var sortOrderValue by remember(noteId) { mutableStateOf(initialNote?.sortOrder ?: 0) }
+    var isPinned by remember(noteId) { mutableStateOf(initialNote?.isPinned ?: false) }
+    var isArchived by remember(noteId) { mutableStateOf(initialNote?.isArchived ?: false) }
+    var isProtected by remember(noteId) { mutableStateOf(initialNote?.isProtected ?: false) }
+    var protectedPassword by remember(noteId) { mutableStateOf(initialNote?.protectedPassword) }
+    var reminderAt by remember(noteId) { mutableStateOf(initialNote?.reminderAt) }
+    var reminderRepeat by remember(noteId) { mutableStateOf(initialNote?.reminderRepeat ?: "none") }
+    var reminderCustomDays by remember(noteId) { mutableStateOf(initialNote?.reminderCustomDays ?: "") }
+    var attachmentPaths by remember(noteId) { mutableStateOf(initialAttachments) }
+    var audioPath by remember(noteId) { mutableStateOf(initialNote?.audioPath) }
 
     var showColorPicker by remember { mutableStateOf(false) }
     var showTagPicker by remember { mutableStateOf(false) }
@@ -204,15 +233,16 @@ fun NoteEditScreen(
     var pendingCameraTemp by remember { mutableStateOf<Pair<File, Uri>?>(null) }
     var newChecklistText by remember { mutableStateOf("") }
 
-    var isRecordingAudio by remember { mutableStateOf(false) }
+    var isRecordingAudio by remember(noteId) { mutableStateOf(false) }
+    var hasExited by remember(noteId) { mutableStateOf(false) }
 
     // Unified Undo/Redo state across both rich text and checklists
-    val undoTimeline = remember { mutableStateListOf<String>() }
-    val redoTimeline = remember { mutableStateListOf<String>() }
-    val checklistUndoStack = remember { mutableStateListOf<List<ChecklistItem>>() }
-    val checklistRedoStack = remember { mutableStateListOf<List<ChecklistItem>>() }
-    var isApplyingUnifiedHistory by remember { mutableStateOf(false) }
-    var lastObservedHtml by remember { mutableStateOf("") }
+    val undoTimeline = remember(noteId) { mutableStateListOf<String>() }
+    val redoTimeline = remember(noteId) { mutableStateListOf<String>() }
+    val checklistUndoStack = remember(noteId) { mutableStateListOf<List<ChecklistItem>>() }
+    val checklistRedoStack = remember(noteId) { mutableStateListOf<List<ChecklistItem>>() }
+    var isApplyingUnifiedHistory by remember(noteId) { mutableStateOf(false) }
+    var lastObservedHtml by remember(noteId) { mutableStateOf(initialNote?.content.orEmpty()) }
 
     fun updateChecklist(newItems: List<ChecklistItem>) {
         if (newItems != checklistItems) {
@@ -317,33 +347,18 @@ fun NoteEditScreen(
         showReminderDialog = true
     }
 
-    // Load Note
+    // Load Note (instant if cached; DB fallback only for cold deep links)
     LaunchedEffect(noteId) {
-        isApplyingUnifiedHistory = true
-        undoTimeline.clear()
-        redoTimeline.clear()
-        checklistUndoStack.clear()
-        checklistRedoStack.clear()
-        if (noteId == "new" || noteId.startsWith("new_")) {
-            val defaultType = if (noteId.contains("checklist")) "checklist" else if (noteId.contains("voice")) "voice" else "text"
-            val newNote = NoteEntity(
-                id = UUID.randomUUID().toString(),
-                type = defaultType
-            )
-            note = newNote
-            type = defaultType
-            lastObservedHtml = ""
-            if (defaultType == "checklist") {
-                showChecklistSection = true
-            }
-            if (defaultType == "voice") {
+        if (isNewNoteRequest) {
+            if (type == "voice") {
                 val voiceFile = viewModel.audioRecorder.startRecording()
                 if (voiceFile != null) {
                     isRecordingAudio = true
                 }
             }
-        } else {
-            val existing = viewModel.repository.getNoteByIdSync(noteId)
+        } else if (note == null) {
+            isApplyingUnifiedHistory = true
+            val existing = withContext(Dispatchers.IO) { viewModel.repository.getNoteByIdSync(noteId) }
             if (existing != null) {
                 note = existing
                 title = existing.title
@@ -369,34 +384,59 @@ fun NoteEditScreen(
                 attachmentPaths = Converters.jsonToStringList(existing.attachmentsJson)
                 audioPath = existing.audioPath
             }
+            isApplyingUnifiedHistory = false
         }
-        isApplyingUnifiedHistory = false
     }
 
     // Function to check if the note is completely blank
     fun isNoteBlank(): Boolean {
-        val plainText = RichTextRenderer.stripHtml(richEditorState.html)
-        return title.isBlank() &&
-                plainText.isBlank() &&
-                checklistItems.isEmpty() &&
-                attachmentPaths.isEmpty() &&
-                audioPath.isNullOrBlank()
+        if (title.isNotBlank() ||
+            checklistItems.isNotEmpty() ||
+            attachmentPaths.isNotEmpty() ||
+            !audioPath.isNullOrBlank()
+        ) {
+            return false
+        }
+        return RichTextRenderer.stripHtml(richEditorState.html).isBlank()
     }
 
-    // Safe exit handler that prevents saving blank notes (Requirement 8)
+    // Double-tap safe, instant exit handler that flushes unsaved edits or removes blank drafts asynchronously
     fun handleSafeExit() {
+        if (hasExited) return
+        hasExited = true
         val currentNote = note
+        DraftRecoveryManager.clearDraft(context)
         if (currentNote != null) {
             if (isNoteBlank()) {
-                DraftRecoveryManager.clearDraft(context)
-                scope.launch {
-                    viewModel.repository.deletePermanently(currentNote.id)
-                    onBack()
-                }
+                onBack()
+                viewModel.deleteEmptyNoteAsync(currentNote.id)
                 return
             }
+            val updated = currentNote.copy(
+                title = title,
+                content = richEditorState.html,
+                type = type,
+                checklistJson = Converters.checklistToJson(checklistItems),
+                colorHex = colorHex,
+                tagsJson = Converters.stringListToJson(tagNames),
+                folderId = folderId,
+                sortOrder = sortOrderValue,
+                isPinned = isPinned,
+                isArchived = isArchived,
+                isProtected = isProtected,
+                protectedPassword = protectedPassword,
+                reminderAt = reminderAt,
+                reminderRepeat = reminderRepeat,
+                reminderCustomDays = reminderCustomDays,
+                attachmentsJson = Converters.stringListToJson(attachmentPaths),
+                audioPath = audioPath,
+                updatedAt = System.currentTimeMillis()
+            )
+            note = updated
+            onBack()
+            viewModel.saveNoteImmediateAsync(updated)
+            return
         }
-        DraftRecoveryManager.clearDraft(context)
         onBack()
     }
 
@@ -408,6 +448,7 @@ fun NoteEditScreen(
         isPinned, isArchived, isProtected, protectedPassword, reminderAt,
         reminderRepeat, reminderCustomDays, attachmentPaths, audioPath, type
     ) {
+        if (hasExited) return@LaunchedEffect
         val currentNote = note ?: return@LaunchedEffect
         val checklistJson = Converters.checklistToJson(checklistItems)
         val tagsJson = Converters.stringListToJson(tagNames)
@@ -416,7 +457,7 @@ fun NoteEditScreen(
                 context,
                 DraftRecoveryData(
                     noteId = currentNote.id,
-                    isNewNote = noteId == "new" || noteId.startsWith("new_"),
+                    isNewNote = isNewNoteRequest,
                     title = title,
                     contentHtml = richEditorState.html,
                     type = type,
@@ -430,8 +471,7 @@ fun NoteEditScreen(
             DraftRecoveryManager.clearDraft(context)
         }
         delay(400) // 400ms debounce
-        if (isNoteBlank()) {
-            // Do not persist empty blank drafts
+        if (hasExited || isNoteBlank()) {
             return@LaunchedEffect
         }
         val updated = currentNote.copy(
@@ -455,7 +495,7 @@ fun NoteEditScreen(
             updatedAt = System.currentTimeMillis()
         )
         note = updated
-        viewModel.repository.saveNote(updated)
+        viewModel.saveNoteImmediateAsync(updated)
         DraftRecoveryManager.clearDraft(context)
     }
 
@@ -986,12 +1026,16 @@ fun NoteEditScreen(
                     )
                 }
                 item {
-                    val wordCharStats by remember(richEditorState.html, checklistItems) {
-                        derivedStateOf {
-                            val bodyPlain = RichTextRenderer.stripHtml(richEditorState.html).trim()
-                            val checklistPlain = checklistItems.joinToString(" ") { it.text }.trim()
+                    var wordCharStats by remember(noteId) { mutableStateOf(0 to 0) }
+                    LaunchedEffect(richEditorState.html, checklistItems) {
+                        delay(120)
+                        val htmlSnapshot = richEditorState.html
+                        val itemsSnapshot = checklistItems
+                        wordCharStats = withContext(Dispatchers.Default) {
+                            val bodyPlain = RichTextRenderer.stripHtml(htmlSnapshot).trim()
+                            val checklistPlain = itemsSnapshot.joinToString(" ") { it.text }.trim()
                             val combined = listOf(bodyPlain, checklistPlain).filter { it.isNotBlank() }.joinToString(" ")
-                            val words = if (combined.isBlank()) 0 else combined.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+                            val words = if (combined.isBlank()) 0 else combined.split(Regex("\\s+")).count { it.isNotBlank() }
                             words to combined.length
                         }
                     }
@@ -1163,9 +1207,13 @@ fun NoteEditScreen(
 
                 // Auto-detected clickable URLs, Emails & Phone numbers bar
                 item {
-                    val detectedLinks by remember(richEditorState.html) {
-                        derivedStateOf {
-                            val plain = RichTextRenderer.stripHtml(richEditorState.html)
+                    var detectedLinks by remember(noteId) { mutableStateOf<List<DetectedLinkItem>>(emptyList()) }
+                    LaunchedEffect(richEditorState.html) {
+                        delay(150)
+                        val htmlSnapshot = richEditorState.html
+                        detectedLinks = withContext(Dispatchers.Default) {
+                            val plain = RichTextRenderer.stripHtml(htmlSnapshot)
+                            if (plain.isBlank()) return@withContext emptyList()
                             val found = mutableListOf<DetectedLinkItem>()
                             val seen = mutableSetOf<String>()
 
@@ -1196,7 +1244,7 @@ fun NoteEditScreen(
                                     found.add(DetectedLinkItem("phone", phone, uri))
                                 }
                             }
-                            found.toList()
+                            found
                         }
                     }
 
@@ -1526,15 +1574,14 @@ fun NoteEditScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            if (hasExited) return@TextButton
+                            hasExited = true
                             showDeleteConfirmDialog = false
                             val noteToTrash = note
+                            DraftRecoveryManager.clearDraft(context)
+                            onBack()
                             if (noteToTrash != null) {
-                                scope.launch {
-                                    viewModel.moveToTrash(noteToTrash.id)
-                                    onBack()
-                                }
-                            } else {
-                                onBack()
+                                viewModel.moveToTrash(noteToTrash.id)
                             }
                         }
                     ) {

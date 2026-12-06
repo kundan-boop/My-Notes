@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,6 +82,14 @@ fun RemindersScreen(
     var isAgendaMode by remember { mutableStateOf(true) }
     var selectedDayKey by remember { mutableStateOf<String?>(null) }
     var noteForReminderEdit by remember { mutableStateOf<NoteEntity?>(null) }
+    var hasNavigatedBack by remember { mutableStateOf(false) }
+    val safeBack: () -> Unit = {
+        if (!hasNavigatedBack) {
+            hasNavigatedBack = true
+            onBack()
+        }
+    }
+    BackHandler(onBack = safeBack)
 
     val dayKeyFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
     val dayShortFmt = remember { SimpleDateFormat("EEE", Locale.getDefault()) }
@@ -131,7 +140,7 @@ fun RemindersScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("reminders_back")) {
+                    IconButton(onClick = safeBack, modifier = Modifier.testTag("reminders_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
