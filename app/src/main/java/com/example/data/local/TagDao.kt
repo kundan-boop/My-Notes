@@ -26,4 +26,7 @@ interface TagDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllTags(tags: List<TagEntity>)
+
+    @Query("DELETE FROM tags")
+    suspend fun deleteAllTags()
 }

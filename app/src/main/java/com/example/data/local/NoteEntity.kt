@@ -15,7 +15,8 @@ import java.util.UUID
         Index(value = ["reminderAt"]),
         Index(value = ["trashedAt"]),
         Index(value = ["type"]),
-        Index(value = ["colorHex"])
+        Index(value = ["colorHex"]),
+        Index(value = ["folderId"])
     ]
 )
 data class NoteEntity(
@@ -26,11 +27,15 @@ data class NoteEntity(
     val checklistJson: String = "[]",
     val colorHex: String = "",
     val tagsJson: String = "[]",
+    val folderId: String? = null,
+    val sortOrder: Int = 0,
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
     val reminderAt: Long? = null,
+    val reminderRepeat: String = "none", // "none", "daily", "weekly", "monthly", "custom"
+    val reminderCustomDays: String = "", // comma-separated Calendar.DAY_OF_WEEK values (e.g. "2,4,6")
     val attachmentsJson: String = "[]",
     val audioPath: String? = null,
     val audioDurationMs: Long = 0L,

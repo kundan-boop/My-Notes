@@ -6,14 +6,33 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.example.MainActivity
+import com.example.data.local.NoteEntity
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
 
 object ReminderScheduler {
 
-    fun scheduleReminder(context: Context, note: com.example.data.local.NoteEntity, timeMs: Long) {
-        scheduleReminder(context, note.id, note.title, note.content, timeMs)
+    fun scheduleReminder(context: Context, note: NoteEntity, timeMs: Long) {
+        scheduleReminder(
+            context = context,
+            noteId = note.id,
+            title = if (note.isProtected) "Protected Note" else note.title,
+            content = if (note.isProtected) "Scheduled reminder" else note.content,
+            timeMs = timeMs,
+            repeatRule = note.reminderRepeat,
+            customDays = note.reminderCustomDays
+        )
     }
 
-    fun scheduleReminder(context: Context, noteId: String, title: String, content: String, timeMs: Long) {
+    fun scheduleReminder(
+        context: Context,
+        noteId: String,
+        title: String,
+        content: String,
+        timeMs: Long,
+        repeatRule: String = "none",
+        customDays: String = ""
+    ) {
         if (timeMs <= System.currentTimeMillis()) return
 
         // Always cancel existing pending alarm first to prevent duplicates
@@ -24,6 +43,8 @@ object ReminderScheduler {
             putExtra("NOTE_ID", noteId)
             putExtra("NOTE_TITLE", title)
             putExtra("NOTE_SNIPPET", content.take(150))
+            putExtra("REPEAT_RULE", repeatRule)
+            putExtra("CUSTOM_DAYS", customDays)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
@@ -75,5 +96,72 @@ object ReminderScheduler {
             pendingIntent.cancel()
         }
     }
-}
 
+    fun computeNextOccurrence(baseTimeMs: Long, repeatRule: String, customDays: String = ""): Long? {
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply { timeInMillis = maxOf(baseTimeMs, now) }
+
+        return when (repeatRule.lowercase()) {
+            "daily" -> {
+                val next = Calendar.getInstance().apply { timeInMillis = baseTimeMs }
+                while (next.timeInMillis <= now) {
+                    next.add(Calendar.DAY_OF_YEAR, 1)
+                }
+                next.timeInMillis
+            }
+            "weekly" -> {
+                val next = Calendar.getInstance().apply { timeInMillis = baseTimeMs }
+                while (next.timeInMillis <= now) {
+                    next.add(Calendar.WEEK_OF_YEAR, 1)
+                }
+                next.timeInMillis
+            }
+            "monthly" -> {
+                val next = Calendar.getInstance().apply { timeInMillis = baseTimeMs }
+                while (next.timeInMillis <= now) {
+                    next.add(Calendar.MONTH, 1)
+                }
+                next.timeInMillis
+            }
+            "custom" -> {
+                val daysSet = customDays.split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .filter { it in Calendar.SUNDAY..Calendar.SATURDAY }
+                    .toSet()
+                if (daysSet.isEmpty()) return null
+                val next = Calendar.getInstance().apply {
+                    timeInMillis = baseTimeMs
+                    if (timeInMillis <= now) {
+                        val templateHour = get(Calendar.HOUR_OF_DAY)
+                        val templateMin = get(Calendar.MINUTE)
+                        timeInMillis = now
+                        set(Calendar.HOUR_OF_DAY, templateHour)
+                        set(Calendar.MINUTE, templateMin)
+                        set(Calendar.SECOND, 0)
+                        if (timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
+                    }
+                }
+                for (i in 0..14) {
+                    if (daysSet.contains(next.get(Calendar.DAY_OF_WEEK)) && next.timeInMillis > now) {
+                        return next.timeInMillis
+                    }
+                    next.add(Calendar.DAY_OF_YEAR, 1)
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    fun tomorrowMorningMillis(): Long {
+        return Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun snoozeMinutesFromNow(minutes: Long): Long = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes)
+}

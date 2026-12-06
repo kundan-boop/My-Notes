@@ -149,8 +149,15 @@ object RichTextRenderer {
                         val tagFull = input.substring(i, tagEnd + 1)
                         val tagLower = tagFull.lowercase()
 
-                        // Handle line breaks
+                        // Handle line breaks & horizontal rules
                         if (tagLower == "<br>" || tagLower == "<br/>" || tagLower == "<br />") {
+                            ensureNewline()
+                            i = tagEnd + 1
+                            continue
+                        }
+                        if (tagLower.startsWith("<hr")) {
+                            ensureNewline()
+                            append("──────────")
                             ensureNewline()
                             i = tagEnd + 1
                             continue
@@ -165,9 +172,14 @@ object RichTextRenderer {
                         }
 
                         // Handle block element closing tags
-                        if (tagLower.startsWith("</li") || tagLower.startsWith("</p") || tagLower.startsWith("</div") || tagLower.startsWith("</ul") || tagLower.startsWith("</ol")) {
+                        if (tagLower.startsWith("</li") || tagLower.startsWith("</p") || tagLower.startsWith("</div") ||
+                            tagLower.startsWith("</ul") || tagLower.startsWith("</ol") ||
+                            tagLower.startsWith("</h1") || tagLower.startsWith("</h2") || tagLower.startsWith("</h3") ||
+                            tagLower.startsWith("</blockquote") || tagLower.startsWith("</pre")
+                        ) {
                             ensureNewline()
-                            if (styleStack.size > 1 && (tagLower.startsWith("</div") || tagLower.startsWith("</p"))) {
+                            if (styleStack.size > 1 && (tagLower.startsWith("</div") || tagLower.startsWith("</p") ||
+                                    tagLower.startsWith("</h") || tagLower.startsWith("</blockquote") || tagLower.startsWith("</pre"))) {
                                 styleStack.removeLast()
                             }
                             i = tagEnd + 1
@@ -195,7 +207,30 @@ object RichTextRenderer {
                         var newStyle = currentStyle()
                         var isRecognized = false
 
-                        if (tagLower.startsWith("<b") || tagLower.startsWith("<strong")) {
+                        if (tagLower.startsWith("<h1")) {
+                            ensureNewline()
+                            newStyle = newStyle.copy(isBold = true, fontSize = 20f)
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<h2")) {
+                            ensureNewline()
+                            newStyle = newStyle.copy(isBold = true, fontSize = 18f)
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<h3")) {
+                            ensureNewline()
+                            newStyle = newStyle.copy(isBold = true, fontSize = 16f)
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<blockquote")) {
+                            ensureNewline()
+                            append("▎ ")
+                            newStyle = newStyle.copy(isItalic = true)
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<code") || tagLower.startsWith("<pre") || tagLower.startsWith("<tt")) {
+                            newStyle = newStyle.copy(backgroundColor = Color(0x2264748B))
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<a")) {
+                            newStyle = newStyle.copy(isUnderline = true, textColor = Color(0xFF2563EB))
+                            isRecognized = true
+                        } else if (tagLower.startsWith("<b") || tagLower.startsWith("<strong")) {
                             newStyle = newStyle.copy(isBold = true)
                             isRecognized = true
                         } else if (tagLower.startsWith("<i") || tagLower.startsWith("<em")) {

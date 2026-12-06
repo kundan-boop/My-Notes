@@ -136,7 +136,37 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val schemaVersion: StateFlow<Int> = repository.schemaVersion.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 2
+        initialValue = 4
+    )
+
+    val accentColor: StateFlow<String> = repository.accentColor.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "indigo"
+    )
+
+    val cardDensity: StateFlow<String> = repository.cardDensity.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "comfortable"
+    )
+
+    val autoLockSeconds: StateFlow<Int> = repository.autoLockSeconds.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = 0
+    )
+
+    val hapticsEnabled: StateFlow<Boolean> = repository.hapticsEnabled.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = true
+    )
+
+    val onboardingState: StateFlow<Boolean?> = repository.onboardingCompleted.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null
     )
 
     fun setThemeMode(mode: String) {
@@ -231,6 +261,36 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setLastRotatingSlot(slot: Int) {
         viewModelScope.launch {
             repository.setLastRotatingSlot(slot)
+        }
+    }
+
+    fun setAccentColor(accent: String) {
+        viewModelScope.launch {
+            repository.setAccentColor(accent)
+        }
+    }
+
+    fun setCardDensity(density: String) {
+        viewModelScope.launch {
+            repository.setCardDensity(density)
+        }
+    }
+
+    fun setAutoLockSeconds(seconds: Int) {
+        viewModelScope.launch {
+            repository.setAutoLockSeconds(seconds)
+        }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setHapticsEnabled(enabled)
+        }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        viewModelScope.launch {
+            repository.setOnboardingCompleted(completed)
         }
     }
 }

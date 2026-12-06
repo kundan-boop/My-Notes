@@ -9,11 +9,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.HelpOutline
@@ -32,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.example.data.repository.SettingsRepository
 import com.example.util.BiometricHelper
+import kotlinx.coroutines.delay
 
 @Composable
 fun AppLockOverlay(
@@ -63,19 +71,36 @@ fun AppLockOverlay(
 
     var enteredPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var lockoutSecondsRemaining by remember { mutableIntStateOf(0) }
     var showForgotPinDialog by remember { mutableStateOf(false) }
     var recoveryAnswerInput by remember { mutableStateOf("") }
     var recoveryErrorMessage by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(lockoutSecondsRemaining) {
+        if (lockoutSecondsRemaining > 0) {
+            delay(1000L)
+            lockoutSecondsRemaining--
+            if (lockoutSecondsRemaining == 0) {
+                failedAttempts = 0
+                errorMessage = null
+            }
+        }
+    }
+
     fun triggerBiometricPrompt() {
-        if (activity != null && isBiometricEnabled) {
+        if (activity != null && isBiometricEnabled && lockoutSecondsRemaining == 0) {
             BiometricHelper.showBiometricPrompt(
                 activity = activity,
                 title = "Authentication required",
                 subtitle = "Use your fingerprint or face to unlock",
                 description = "Confirm your identity to access your notes",
                 negativeButtonText = "Use PIN instead",
-                onSuccess = { onUnlocked() },
+                onSuccess = {
+                    failedAttempts = 0
+                    lockoutSecondsRemaining = 0
+                    onUnlocked()
+                },
                 onError = { err -> errorMessage = err },
                 onFailed = { /* Failed or cancelled: fall back to screen with Try again & PIN options */ }
             )
@@ -90,16 +115,25 @@ fun AppLockOverlay(
     }
 
     fun handleDigit(digit: String) {
+        if (lockoutSecondsRemaining > 0) return
         if (enteredPin.length < 4) {
             val updated = enteredPin + digit
             enteredPin = updated
             errorMessage = null
             if (updated.length == 4) {
                 if (updated == correctPin) {
+                    failedAttempts = 0
+                    lockoutSecondsRemaining = 0
                     onUnlocked()
                 } else {
-                    errorMessage = "Incorrect PIN"
+                    failedAttempts++
                     enteredPin = ""
+                    if (failedAttempts >= 5) {
+                        lockoutSecondsRemaining = 30
+                        errorMessage = "Too many wrong attempts. Try again in 30s"
+                    } else {
+                        errorMessage = "Incorrect PIN ($failedAttempts/5)"
+                    }
                 }
             }
         }
@@ -108,16 +142,25 @@ fun AppLockOverlay(
     Surface(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .testTag("app_lock_overlay"),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
             Icon(
                 imageVector = if (isBiometricEnabled) Icons.Default.Fingerprint else Icons.Default.Lock,
                 contentDescription = null,
@@ -175,12 +218,16 @@ fun AppLockOverlay(
                 }
             }
 
-            if (errorMessage != null) {
+            val displayedError = if (lockoutSecondsRemaining > 0) {
+                "Locked out. Wait ${lockoutSecondsRemaining}s before trying again"
+            } else errorMessage
+            if (displayedError != null) {
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = errorMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    text = displayedError,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("app_lock_error_text")
                 )
             }
 
@@ -215,6 +262,7 @@ fun AppLockOverlay(
                                             handleDigit(digit)
                                         }
                                     },
+                                    enabled = lockoutSecondsRemaining == 0,
                                     modifier = Modifier
                                         .size(60.dp)
                                         .testTag("pin_key_$digit"),
@@ -239,6 +287,7 @@ fun AppLockOverlay(
             ) {
                 Text("Forgot PIN?", color = MaterialTheme.colorScheme.primary)
             }
+        }
         }
     }
 

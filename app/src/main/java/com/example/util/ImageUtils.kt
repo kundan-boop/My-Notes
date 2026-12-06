@@ -4,11 +4,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 
 object ImageUtils {
+
+    fun createCameraTempFile(context: Context): Pair<File, Uri>? {
+        return runCatching {
+            val dir = File(context.cacheDir, "camera_tmp").apply { if (!exists()) mkdirs() }
+            val tempFile = File(dir, "cam_${UUID.randomUUID()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", tempFile)
+            tempFile to uri
+        }.getOrNull()
+    }
 
     fun saveAndCompressImage(context: Context, uri: Uri): String? {
         return runCatching {
@@ -30,11 +40,25 @@ object ImageUtils {
 
             val imagesDir = File(context.filesDir, "note_images").apply { if (!exists()) mkdirs() }
             val outputFile = File(imagesDir, "img_${UUID.randomUUID()}.jpg")
-            val outputStream = FileOutputStream(outputFile)
-            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
-            outputStream.flush()
-            outputStream.close()
+            FileOutputStream(outputFile).use { outputStream ->
+                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 82, outputStream)
+                outputStream.flush()
+            }
+            if (scaledBitmap !== originalBitmap) originalBitmap.recycle()
+            scaledBitmap.recycle()
 
+            outputFile.absolutePath
+        }.getOrNull()
+    }
+
+    fun saveBitmapAsPng(context: Context, bitmap: Bitmap, prefix: String = "sketch"): String? {
+        return runCatching {
+            val imagesDir = File(context.filesDir, "note_images").apply { if (!exists()) mkdirs() }
+            val outputFile = File(imagesDir, "${prefix}_${UUID.randomUUID()}.png")
+            FileOutputStream(outputFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                out.flush()
+            }
             outputFile.absolutePath
         }.getOrNull()
     }
@@ -53,13 +77,14 @@ object ImageUtils {
                 android.widget.Toast.makeText(context, "Image file not found", android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
-            val contentUri = androidx.core.content.FileProvider.getUriForFile(
+            val contentUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.provider",
                 file
             )
+            val mime = if (file.extension.lowercase() == "png") "image/png" else "image/jpeg"
             val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = "image/jpeg"
+                type = mime
                 putExtra(android.content.Intent.EXTRA_STREAM, contentUri)
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

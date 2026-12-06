@@ -1,17 +1,17 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Patterns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,33 +41,45 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
@@ -82,10 +93,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,42 +109,50 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.backup.DraftRecoveryData
+import com.example.data.backup.DraftRecoveryManager
 import com.example.data.local.ChecklistItem
 import com.example.data.local.Converters
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteVersionEntity
 import com.example.ui.components.ColorPicker
+import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.NativeRichTextEditor
-import com.example.ui.components.NativeRichTextEditorState
+import com.example.ui.components.ReminderPickerDialog
 import com.example.ui.components.RichTextToolbar
+import com.example.ui.components.SketchPadDialog
+import com.example.ui.components.SpeechDictationDialog
 import com.example.ui.components.TagPickerDialog
 import com.example.ui.components.VoiceNotePlayerBar
 import com.example.ui.components.rememberNativeRichTextEditorState
 import com.example.ui.theme.NoteColors
 import com.example.ui.viewmodel.NotesViewModel
-import com.example.util.ActiveFormats
-import com.example.util.FontSizePreset
+import com.example.util.ExportFormat
 import com.example.util.ImageUtils
-import com.example.util.RichTextHelper
+import com.example.util.NoteExportHelper
 import com.example.util.RichTextRenderer
 import com.example.util.ShareNoteHelper
-import com.example.util.TextAlignmentPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+private data class DetectedLinkItem(
+    val kind: String,
+    val display: String,
+    val uri: String
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -146,6 +166,7 @@ fun NoteEditScreen(
     val darkTheme = isSystemInDarkTheme()
 
     val allTags by viewModel.allTags.collectAsState()
+    val allFolders by viewModel.allFolders.collectAsState()
 
     var note by remember { mutableStateOf<NoteEntity?>(null) }
     var title by remember { mutableStateOf("") }
@@ -153,28 +174,138 @@ fun NoteEditScreen(
     var type by remember { mutableStateOf("text") } // "text", "checklist", "voice"
     var checklistItems by remember { mutableStateOf<List<ChecklistItem>>(emptyList()) }
     var showChecklistSection by remember { mutableStateOf(false) }
-    var selectedImageForDialog by remember { mutableStateOf<String?>(null) }
+    var selectedImageIndexForViewer by remember { mutableStateOf<Int?>(null) }
     var colorHex by remember { mutableStateOf("default") }
     var tagNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var folderId by remember { mutableStateOf<String?>(null) }
+    var sortOrderValue by remember { mutableStateOf(0) }
     var isPinned by remember { mutableStateOf(false) }
     var isArchived by remember { mutableStateOf(false) }
     var isProtected by remember { mutableStateOf(false) }
     var protectedPassword by remember { mutableStateOf<String?>(null) }
     var reminderAt by remember { mutableStateOf<Long?>(null) }
+    var reminderRepeat by remember { mutableStateOf("none") }
+    var reminderCustomDays by remember { mutableStateOf("") }
     var attachmentPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var audioPath by remember { mutableStateOf<String?>(null) }
 
     var showColorPicker by remember { mutableStateOf(false) }
     var showTagPicker by remember { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
+    var showVersionHistoryDialog by remember { mutableStateOf(false) }
+    var showSaveTemplateDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var showProtectDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var showSketchDialog by remember { mutableStateOf(false) }
+    var showDictationDialog by remember { mutableStateOf(false) }
+    var pendingCameraTemp by remember { mutableStateOf<Pair<File, Uri>?>(null) }
     var newChecklistText by remember { mutableStateOf("") }
 
     var isRecordingAudio by remember { mutableStateOf(false) }
 
+    // Unified Undo/Redo state across both rich text and checklists
+    val undoTimeline = remember { mutableStateListOf<String>() }
+    val redoTimeline = remember { mutableStateListOf<String>() }
+    val checklistUndoStack = remember { mutableStateListOf<List<ChecklistItem>>() }
+    val checklistRedoStack = remember { mutableStateListOf<List<ChecklistItem>>() }
+    var isApplyingUnifiedHistory by remember { mutableStateOf(false) }
+    var lastObservedHtml by remember { mutableStateOf("") }
+
+    fun updateChecklist(newItems: List<ChecklistItem>) {
+        if (newItems != checklistItems) {
+            checklistUndoStack.add(checklistItems)
+            if (checklistUndoStack.size > 50) checklistUndoStack.removeAt(0)
+            checklistRedoStack.clear()
+            undoTimeline.add("CHECKLIST")
+            if (undoTimeline.size > 80) undoTimeline.removeAt(0)
+            redoTimeline.clear()
+            checklistItems = newItems
+        }
+    }
+
+    LaunchedEffect(richEditorState.html) {
+        if (note != null && !isApplyingUnifiedHistory && richEditorState.html != lastObservedHtml) {
+            lastObservedHtml = richEditorState.html
+            undoTimeline.add("TEXT")
+            if (undoTimeline.size > 80) undoTimeline.removeAt(0)
+            redoTimeline.clear()
+        }
+    }
+
+    val unifiedCanUndo = richEditorState.canUndo || checklistUndoStack.isNotEmpty()
+    val unifiedCanRedo = richEditorState.canRedo || checklistRedoStack.isNotEmpty()
+
+    fun performUnifiedUndo() {
+        val lastTarget = undoTimeline.lastOrNull()
+        if (lastTarget == "CHECKLIST" && checklistUndoStack.isNotEmpty()) {
+            undoTimeline.removeAt(undoTimeline.lastIndex)
+            val prev = checklistUndoStack.removeAt(checklistUndoStack.lastIndex)
+            checklistRedoStack.add(checklistItems)
+            checklistItems = prev
+            redoTimeline.add("CHECKLIST")
+        } else if (richEditorState.canUndo) {
+            if (lastTarget == "TEXT") undoTimeline.removeAt(undoTimeline.lastIndex)
+            isApplyingUnifiedHistory = true
+            richEditorState.undo()
+            lastObservedHtml = richEditorState.html
+            redoTimeline.add("TEXT")
+            isApplyingUnifiedHistory = false
+        } else if (checklistUndoStack.isNotEmpty()) {
+            val prev = checklistUndoStack.removeAt(checklistUndoStack.lastIndex)
+            checklistRedoStack.add(checklistItems)
+            checklistItems = prev
+            redoTimeline.add("CHECKLIST")
+        }
+    }
+
+    fun performUnifiedRedo() {
+        val nextTarget = redoTimeline.lastOrNull()
+        if (nextTarget == "CHECKLIST" && checklistRedoStack.isNotEmpty()) {
+            redoTimeline.removeAt(redoTimeline.lastIndex)
+            val next = checklistRedoStack.removeAt(checklistRedoStack.lastIndex)
+            checklistUndoStack.add(checklistItems)
+            checklistItems = next
+            undoTimeline.add("CHECKLIST")
+        } else if (richEditorState.canRedo) {
+            if (nextTarget == "TEXT") redoTimeline.removeAt(redoTimeline.lastIndex)
+            isApplyingUnifiedHistory = true
+            richEditorState.redo()
+            lastObservedHtml = richEditorState.html
+            undoTimeline.add("TEXT")
+            isApplyingUnifiedHistory = false
+        } else if (checklistRedoStack.isNotEmpty()) {
+            val next = checklistRedoStack.removeAt(checklistRedoStack.lastIndex)
+            checklistUndoStack.add(checklistItems)
+            checklistItems = next
+            undoTimeline.add("CHECKLIST")
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showDictationDialog = true
+        } else {
+            Toast.makeText(context, "Microphone permission is required for voice dictation", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchVoiceDictation() {
+        val perm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+        if (perm == PackageManager.PERMISSION_GRANTED) {
+            showDictationDialog = true
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     fun promptReminderPicker() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -183,49 +314,16 @@ fun NoteEditScreen(
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        val calendar = Calendar.getInstance()
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                calendar.set(Calendar.YEAR, year)
-                calendar.set(Calendar.MONTH, month)
-                calendar.set(Calendar.DAY_OF_MONTH, dayOfMonth)
-
-                TimePickerDialog(
-                    context,
-                    { _, hourOfDay, minute ->
-                        calendar.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                        calendar.set(Calendar.MINUTE, minute)
-                        calendar.set(Calendar.SECOND, 0)
-                        val scheduledTime = calendar.timeInMillis
-                        reminderAt = scheduledTime
-                        val curNote = note
-                        if (curNote != null) {
-                            val updatedForReminder = curNote.copy(
-                                title = title,
-                                content = richEditorState.html,
-                                type = type,
-                                checklistJson = Converters.checklistToJson(checklistItems),
-                                colorHex = colorHex,
-                                tagsJson = Converters.stringListToJson(tagNames),
-                                reminderAt = scheduledTime
-                            )
-                            viewModel.setReminder(context, updatedForReminder, scheduledTime)
-                        }
-                    },
-                    calendar.get(Calendar.HOUR_OF_DAY),
-                    calendar.get(Calendar.MINUTE),
-                    true
-                ).show()
-            },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
-        ).show()
+        showReminderDialog = true
     }
 
     // Load Note
     LaunchedEffect(noteId) {
+        isApplyingUnifiedHistory = true
+        undoTimeline.clear()
+        redoTimeline.clear()
+        checklistUndoStack.clear()
+        checklistRedoStack.clear()
         if (noteId == "new" || noteId.startsWith("new_")) {
             val defaultType = if (noteId.contains("checklist")) "checklist" else if (noteId.contains("voice")) "voice" else "text"
             val newNote = NoteEntity(
@@ -234,6 +332,7 @@ fun NoteEditScreen(
             )
             note = newNote
             type = defaultType
+            lastObservedHtml = ""
             if (defaultType == "checklist") {
                 showChecklistSection = true
             }
@@ -248,6 +347,7 @@ fun NoteEditScreen(
             if (existing != null) {
                 note = existing
                 title = existing.title
+                lastObservedHtml = existing.content
                 richEditorState.setHtmlContent(existing.content)
                 type = existing.type
                 val items = Converters.jsonToChecklist(existing.checklistJson)
@@ -257,15 +357,20 @@ fun NoteEditScreen(
                 }
                 colorHex = existing.colorHex
                 tagNames = Converters.jsonToStringList(existing.tagsJson)
+                folderId = existing.folderId
+                sortOrderValue = existing.sortOrder
                 isPinned = existing.isPinned
                 isArchived = existing.isArchived
                 isProtected = existing.isProtected
                 protectedPassword = existing.protectedPassword
                 reminderAt = existing.reminderAt
+                reminderRepeat = existing.reminderRepeat
+                reminderCustomDays = existing.reminderCustomDays
                 attachmentPaths = Converters.jsonToStringList(existing.attachmentsJson)
                 audioPath = existing.audioPath
             }
         }
+        isApplyingUnifiedHistory = false
     }
 
     // Function to check if the note is completely blank
@@ -283,6 +388,7 @@ fun NoteEditScreen(
         val currentNote = note
         if (currentNote != null) {
             if (isNoteBlank()) {
+                DraftRecoveryManager.clearDraft(context)
                 scope.launch {
                     viewModel.repository.deletePermanently(currentNote.id)
                     onBack()
@@ -290,16 +396,39 @@ fun NoteEditScreen(
                 return
             }
         }
+        DraftRecoveryManager.clearDraft(context)
         onBack()
     }
 
-    // Debounced Autosave on changes (only if note has content)
+    BackHandler { handleSafeExit() }
+
+    // Crash-safe Draft & Debounced Autosave on changes (only if note has content)
     LaunchedEffect(
-        title, richEditorState.html, checklistItems, colorHex, tagNames,
+        title, richEditorState.html, checklistItems, colorHex, tagNames, folderId,
         isPinned, isArchived, isProtected, protectedPassword, reminderAt,
-        attachmentPaths, audioPath, type
+        reminderRepeat, reminderCustomDays, attachmentPaths, audioPath, type
     ) {
         val currentNote = note ?: return@LaunchedEffect
+        val checklistJson = Converters.checklistToJson(checklistItems)
+        val tagsJson = Converters.stringListToJson(tagNames)
+        if (!isNoteBlank()) {
+            DraftRecoveryManager.saveDraft(
+                context,
+                DraftRecoveryData(
+                    noteId = currentNote.id,
+                    isNewNote = noteId == "new" || noteId.startsWith("new_"),
+                    title = title,
+                    contentHtml = richEditorState.html,
+                    type = type,
+                    checklistJson = checklistJson,
+                    colorHex = colorHex,
+                    tagsJson = tagsJson,
+                    savedAt = System.currentTimeMillis()
+                )
+            )
+        } else {
+            DraftRecoveryManager.clearDraft(context)
+        }
         delay(400) // 400ms debounce
         if (isNoteBlank()) {
             // Do not persist empty blank drafts
@@ -309,31 +438,69 @@ fun NoteEditScreen(
             title = title,
             content = richEditorState.html,
             type = type,
-            checklistJson = Converters.checklistToJson(checklistItems),
+            checklistJson = checklistJson,
             colorHex = colorHex,
-            tagsJson = Converters.stringListToJson(tagNames),
+            tagsJson = tagsJson,
+            folderId = folderId,
+            sortOrder = sortOrderValue,
             isPinned = isPinned,
             isArchived = isArchived,
             isProtected = isProtected,
             protectedPassword = protectedPassword,
             reminderAt = reminderAt,
+            reminderRepeat = reminderRepeat,
+            reminderCustomDays = reminderCustomDays,
             attachmentsJson = Converters.stringListToJson(attachmentPaths),
             audioPath = audioPath,
             updatedAt = System.currentTimeMillis()
         )
         note = updated
         viewModel.repository.saveNote(updated)
+        DraftRecoveryManager.clearDraft(context)
     }
 
-    // Image Picker Launcher
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val savedPath = ImageUtils.saveAndCompressImage(context, uri)
+    // Zero-permission multi-image Photo Picker Launcher
+    val multiImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            val savedPaths = uris.mapNotNull { ImageUtils.saveAndCompressImage(context, it) }
+            if (savedPaths.isNotEmpty()) {
+                attachmentPaths = attachmentPaths + savedPaths
+            }
+        }
+    }
+
+    fun launchGalleryPicker() {
+        multiImagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    // Zero-permission Camera Capture Launcher via FileProvider
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val temp = pendingCameraTemp
+        pendingCameraTemp = null
+        if (success && temp != null && temp.first.exists()) {
+            val savedPath = ImageUtils.saveAndCompressImage(context, Uri.fromFile(temp.first))
+            runCatching { temp.first.delete() }
             if (savedPath != null) {
                 attachmentPaths = attachmentPaths + savedPath
             }
+        } else if (temp != null) {
+            runCatching { temp.first.delete() }
+        }
+    }
+
+    fun launchCameraCapture() {
+        val pair = ImageUtils.createCameraTempFile(context)
+        if (pair != null) {
+            pendingCameraTemp = pair
+            cameraLauncher.launch(pair.second)
+        } else {
+            Toast.makeText(context, "Unable to open camera capture", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -362,10 +529,10 @@ fun NoteEditScreen(
                     }
                 },
                 actions = {
-                    // Undo Button
+                    // Unified Undo Button
                     IconButton(
-                        onClick = { richEditorState.undo() },
-                        enabled = richEditorState.canUndo,
+                        onClick = { performUnifiedUndo() },
+                        enabled = unifiedCanUndo,
                         modifier = Modifier
                             .testTag("note_undo_button")
                             .size(36.dp)
@@ -373,15 +540,15 @@ fun NoteEditScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.Undo,
                             contentDescription = "Undo",
-                            tint = if (richEditorState.canUndo) textColor else textColor.copy(alpha = 0.38f),
+                            tint = if (unifiedCanUndo) textColor else textColor.copy(alpha = 0.38f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // Redo Button
+                    // Unified Redo Button
                     IconButton(
-                        onClick = { richEditorState.redo() },
-                        enabled = richEditorState.canRedo,
+                        onClick = { performUnifiedRedo() },
+                        enabled = unifiedCanRedo,
                         modifier = Modifier
                             .testTag("note_redo_button")
                             .size(36.dp)
@@ -389,7 +556,7 @@ fun NoteEditScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.Redo,
                             contentDescription = "Redo",
-                            tint = if (richEditorState.canRedo) textColor else textColor.copy(alpha = 0.38f),
+                            tint = if (unifiedCanRedo) textColor else textColor.copy(alpha = 0.38f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -457,11 +624,35 @@ fun NoteEditScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                                text = { Text("Insert Image") },
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Move to Folder") },
                                 onClick = {
                                     showTopMenu = false
-                                    imagePickerLauncher.launch("image/*")
+                                    showFolderPicker = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Insert Images") },
+                                onClick = {
+                                    showTopMenu = false
+                                    launchGalleryPicker()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Take Photo") },
+                                onClick = {
+                                    showTopMenu = false
+                                    launchCameraCapture()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Brush, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Draw Sketch") },
+                                onClick = {
+                                    showTopMenu = false
+                                    showSketchDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -470,6 +661,41 @@ fun NoteEditScreen(
                                 onClick = {
                                     showTopMenu = false
                                     promptReminderPicker()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Duplicate Note") },
+                                onClick = {
+                                    showTopMenu = false
+                                    val cur = note
+                                    if (cur != null && !isNoteBlank()) {
+                                        viewModel.duplicateNote(cur.id)
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Version History") },
+                                onClick = {
+                                    showTopMenu = false
+                                    showVersionHistoryDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.LibraryAdd, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Save as Template") },
+                                onClick = {
+                                    showTopMenu = false
+                                    showSaveTemplateDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text("Export (PDF / MD / TXT / PNG)") },
+                                onClick = {
+                                    showTopMenu = false
+                                    showExportDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -485,6 +711,7 @@ fun NoteEditScreen(
                                         checklistJson = Converters.checklistToJson(checklistItems),
                                         colorHex = colorHex,
                                         tagsJson = Converters.stringListToJson(tagNames),
+                                        folderId = folderId,
                                         attachmentsJson = Converters.stringListToJson(attachmentPaths),
                                         audioPath = audioPath
                                     )
@@ -513,34 +740,48 @@ fun NoteEditScreen(
             )
         },
         bottomBar = {
-            Box(
+            Surface(
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 8.dp)
-                    .padding(top = 4.dp, bottom = 20.dp)
             ) {
-                RichTextToolbar(
-                    isChecklistMode = showChecklistSection,
-                    activeFormats = richEditorState.activeFormats,
-                    onInsertImage = { imagePickerLauncher.launch("image/*") },
-                    onToggleChecklistMode = { showChecklistSection = !showChecklistSection },
-                    onOpenReminder = { promptReminderPicker() },
-                    onToggleBold = { richEditorState.toggleBold() },
-                    onToggleItalic = { richEditorState.toggleItalic() },
-                    onToggleUnderline = { richEditorState.toggleUnderline() },
-                    onToggleStrikethrough = { richEditorState.toggleStrikethrough() },
-                    onApplyFontSize = { preset -> richEditorState.setFontSize(preset) },
-                    onApplyAlignment = { alignment -> richEditorState.setAlignment(alignment) },
-                    onApplyHighlight = { hex -> richEditorState.setHighlight(hex) },
-                    onApplyTextColor = { hex -> richEditorState.setTextColor(hex) },
-                    onInsertBulletList = { marker -> richEditorState.toggleBulletList(marker) },
-                    onInsertNumberedList = { prefix -> richEditorState.toggleNumberedList(prefix) },
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("rich_text_toolbar")
-                )
+                        .padding(horizontal = 8.dp)
+                        .padding(top = 4.dp, bottom = 12.dp)
+                ) {
+                    RichTextToolbar(
+                        isChecklistMode = showChecklistSection,
+                        activeFormats = richEditorState.activeFormats,
+                        onInsertImage = { launchGalleryPicker() },
+                        onToggleChecklistMode = { showChecklistSection = !showChecklistSection },
+                        onOpenReminder = { promptReminderPicker() },
+                        onToggleBold = { richEditorState.toggleBold() },
+                        onToggleItalic = { richEditorState.toggleItalic() },
+                        onToggleUnderline = { richEditorState.toggleUnderline() },
+                        onToggleStrikethrough = { richEditorState.toggleStrikethrough() },
+                        onApplyFontSize = { preset -> richEditorState.setFontSize(preset) },
+                        onApplyAlignment = { alignment -> richEditorState.setAlignment(alignment) },
+                        onApplyHighlight = { hex -> richEditorState.setHighlight(hex) },
+                        onApplyTextColor = { hex -> richEditorState.setTextColor(hex) },
+                        onInsertBulletList = { marker -> richEditorState.toggleBulletList(marker) },
+                        onInsertNumberedList = { prefix -> richEditorState.toggleNumberedList(prefix) },
+                        onApplyHeading = { level -> richEditorState.applyHeading(level) },
+                        onToggleQuote = { richEditorState.toggleQuote() },
+                        onToggleCode = { richEditorState.toggleCode() },
+                        onInsertDivider = { richEditorState.insertDivider() },
+                        onInsertLinkClick = { showLinkDialog = true },
+                        onTakePhotoClick = { launchCameraCapture() },
+                        onOpenSketchClick = { showSketchDialog = true },
+                        onOpenDictationClick = { launchVoiceDictation() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rich_text_toolbar")
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -577,8 +818,9 @@ fun NoteEditScreen(
                     }
                 }
 
-                // Tag Chips & Metadata Row (Compact Material 3 Layout)
-                if (tagNames.isNotEmpty() || reminderAt != null || isProtected) {
+                // Tag Chips, Folder & Metadata Row (Compact Material 3 Layout)
+                val activeFolderName = allFolders.find { it.id == folderId }?.name
+                if (tagNames.isNotEmpty() || reminderAt != null || isProtected || activeFolderName != null) {
                     item {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -588,6 +830,27 @@ fun NoteEditScreen(
                                 .horizontalScroll(rememberScrollState())
                                 .padding(vertical = 2.dp)
                         ) {
+                            if (activeFolderName != null) {
+                                AssistChip(
+                                    onClick = { showFolderPicker = true },
+                                    label = {
+                                        Text(
+                                            text = activeFolderName,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Folder,
+                                            contentDescription = "Folder",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    },
+                                    border = null,
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+
                             if (isProtected) {
                                 AssistChip(
                                     onClick = { showProtectDialog = true },
@@ -618,24 +881,19 @@ fun NoteEditScreen(
                                 val remTime = reminderAt
                                 val sdf = remember { SimpleDateFormat("EEE, MMM dd HH:mm", Locale.getDefault()) }
                                 val timeStr = if (remTime != null) sdf.format(Date(remTime)) else ""
+                                val repeatSuffix = if (reminderRepeat != "none") " • ${reminderRepeat.replaceFirstChar { it.uppercase() }}" else ""
                                 InputChip(
                                     selected = true,
-                                    onClick = {
-                                        val curNote = note
-                                        if (curNote != null) {
-                                            viewModel.setReminder(context, curNote, null)
-                                            reminderAt = null
-                                        }
-                                    },
+                                    onClick = { promptReminderPicker() },
                                     label = {
                                         Text(
-                                            text = timeStr,
+                                            text = timeStr + repeatSuffix,
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Default.Notifications,
+                                            if (reminderRepeat != "none") Icons.Default.Repeat else Icons.Default.Notifications,
                                             contentDescription = null,
                                             modifier = Modifier.size(14.dp)
                                         )
@@ -644,7 +902,17 @@ fun NoteEditScreen(
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = "Remove reminder",
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable {
+                                                    val curNote = note
+                                                    if (curNote != null) {
+                                                        viewModel.setReminder(context, curNote, null)
+                                                        reminderAt = null
+                                                        reminderRepeat = "none"
+                                                        reminderCustomDays = ""
+                                                    }
+                                                }
                                         )
                                     },
                                     colors = InputChipDefaults.inputChipColors(
@@ -717,10 +985,27 @@ fun NoteEditScreen(
                         )
                     )
                 }
+                item {
+                    val wordCharStats by remember(richEditorState.html, checklistItems) {
+                        derivedStateOf {
+                            val bodyPlain = RichTextRenderer.stripHtml(richEditorState.html).trim()
+                            val checklistPlain = checklistItems.joinToString(" ") { it.text }.trim()
+                            val combined = listOf(bodyPlain, checklistPlain).filter { it.isNotBlank() }.joinToString(" ")
+                            val words = if (combined.isBlank()) 0 else combined.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+                            words to combined.length
+                        }
+                    }
+                    Text(
+                        text = "${wordCharStats.first} words • ${wordCharStats.second} chars",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColor.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("note_word_char_count")
+                    )
+                }
 
-
-
-                // Attachments Carousel (with single image share & action dialog)
+                // Attachments Carousel (with single image share & full-screen viewer/OCR dialog)
                 if (attachmentPaths.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(8.dp))
@@ -736,7 +1021,7 @@ fun NoteEditScreen(
                                             .size(100.dp, 100.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
-                                                selectedImageForDialog = path
+                                                selectedImageIndexForViewer = attachmentPaths.indexOf(path).coerceAtLeast(0)
                                             }
                                     ) {
                                         AsyncImage(
@@ -876,6 +1161,86 @@ fun NoteEditScreen(
                     )
                 }
 
+                // Auto-detected clickable URLs, Emails & Phone numbers bar
+                item {
+                    val detectedLinks by remember(richEditorState.html) {
+                        derivedStateOf {
+                            val plain = RichTextRenderer.stripHtml(richEditorState.html)
+                            val found = mutableListOf<DetectedLinkItem>()
+                            val seen = mutableSetOf<String>()
+
+                            val emailMatcher = Patterns.EMAIL_ADDRESS.matcher(plain)
+                            while (emailMatcher.find() && found.size < 8) {
+                                val email = emailMatcher.group().orEmpty()
+                                val uri = "mailto:$email"
+                                if (email.isNotBlank() && seen.add(uri)) {
+                                    found.add(DetectedLinkItem("email", email, uri))
+                                }
+                            }
+
+                            val urlMatcher = Patterns.WEB_URL.matcher(plain)
+                            while (urlMatcher.find() && found.size < 8) {
+                                val raw = urlMatcher.group().orEmpty()
+                                val full = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+                                if (raw.isNotBlank() && !raw.contains("@") && seen.add(full)) {
+                                    found.add(DetectedLinkItem("url", raw, full))
+                                }
+                            }
+
+                            val phoneMatcher = Patterns.PHONE.matcher(plain)
+                            while (phoneMatcher.find() && found.size < 8) {
+                                val phone = phoneMatcher.group().orEmpty().trim()
+                                val digits = phone.count { it.isDigit() }
+                                val uri = "tel:$phone"
+                                if (digits >= 7 && seen.add(uri)) {
+                                    found.add(DetectedLinkItem("phone", phone, uri))
+                                }
+                            }
+                            found.toList()
+                        }
+                    }
+
+                    if (detectedLinks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            detectedLinks.forEach { link ->
+                                val icon = when (link.kind) {
+                                    "email" -> Icons.Default.Email
+                                    "phone" -> Icons.Default.Phone
+                                    else -> Icons.Default.Link
+                                }
+                                AssistChip(
+                                    onClick = {
+                                        runCatching {
+                                            val action = when (link.kind) {
+                                                "email" -> Intent.ACTION_SENDTO
+                                                "phone" -> Intent.ACTION_DIAL
+                                                else -> Intent.ACTION_VIEW
+                                            }
+                                            context.startActivity(Intent(action, Uri.parse(link.uri)))
+                                        }
+                                    },
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = {
+                                        Text(
+                                            link.display,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Interactive Checklist Section (Coexists with rich text body seamlessly)
                 if (showChecklistSection || checklistItems.isNotEmpty()) {
                     item {
@@ -888,7 +1253,7 @@ fun NoteEditScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -909,13 +1274,30 @@ fun NoteEditScreen(
                                     )
                                 }
 
-                                if (checklistItems.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = {
-                                            checklistItems = checklistItems.filter { !it.isChecked }
+                                if (completedCount > 0) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                val unchecked = checklistItems.filter { !it.isChecked }
+                                                val checked = checklistItems.filter { it.isChecked }
+                                                updateChecklist(unchecked + checked)
+                                            },
+                                            modifier = Modifier.testTag("checklist_move_checked_bottom")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.VerticalAlignBottom,
+                                                contentDescription = "Move checked items to bottom",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
-                                    ) {
-                                        Text("Clear Checked", style = MaterialTheme.typography.labelSmall)
+                                        TextButton(
+                                            onClick = {
+                                                updateChecklist(checklistItems.filter { !it.isChecked })
+                                            }
+                                        ) {
+                                            Text("Clear Checked", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
@@ -924,6 +1306,7 @@ fun NoteEditScreen(
                     }
 
                     items(checklistItems, key = { it.id }) { item ->
+                        val itemIndex = checklistItems.indexOfFirst { it.id == item.id }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -933,18 +1316,18 @@ fun NoteEditScreen(
                             Checkbox(
                                 checked = item.isChecked,
                                 onCheckedChange = { checked ->
-                                    checklistItems = checklistItems.map {
+                                    updateChecklist(checklistItems.map {
                                         if (it.id == item.id) it.copy(isChecked = checked) else it
-                                    }
+                                    })
                                 }
                             )
 
                             OutlinedTextField(
                                 value = item.text,
                                 onValueChange = { newTxt ->
-                                    checklistItems = checklistItems.map {
+                                    updateChecklist(checklistItems.map {
                                         if (it.id == item.id) it.copy(text = newTxt) else it
-                                    }
+                                    })
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -959,12 +1342,54 @@ fun NoteEditScreen(
                                 )
                             )
 
+                            if (checklistItems.size > 1) {
+                                IconButton(
+                                    onClick = {
+                                        if (itemIndex > 0) {
+                                            val mutable = checklistItems.toMutableList()
+                                            val moved = mutable.removeAt(itemIndex)
+                                            mutable.add(itemIndex - 1, moved)
+                                            updateChecklist(mutable)
+                                        }
+                                    },
+                                    enabled = itemIndex > 0,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ArrowUpward,
+                                        contentDescription = "Move item up",
+                                        tint = textColor.copy(alpha = if (itemIndex > 0) 0.6f else 0.25f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (itemIndex in 0 until checklistItems.lastIndex) {
+                                            val mutable = checklistItems.toMutableList()
+                                            val moved = mutable.removeAt(itemIndex)
+                                            mutable.add(itemIndex + 1, moved)
+                                            updateChecklist(mutable)
+                                        }
+                                    },
+                                    enabled = itemIndex in 0 until checklistItems.lastIndex,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ArrowDownward,
+                                        contentDescription = "Move item down",
+                                        tint = textColor.copy(alpha = if (itemIndex < checklistItems.lastIndex) 0.6f else 0.25f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
                             IconButton(
                                 onClick = {
-                                    checklistItems = checklistItems.filter { it.id != item.id }
-                                }
+                                    updateChecklist(checklistItems.filter { it.id != item.id })
+                                },
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Delete Item", tint = textColor.copy(alpha = 0.6f))
+                                Icon(Icons.Default.Close, contentDescription = "Delete Item", tint = textColor.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -999,10 +1424,10 @@ fun NoteEditScreen(
                             if (newChecklistText.isNotBlank()) {
                                 IconButton(
                                     onClick = {
-                                        checklistItems = checklistItems + ChecklistItem(
+                                        updateChecklist(checklistItems + ChecklistItem(
                                             id = UUID.randomUUID().toString(),
                                             text = newChecklistText.trim()
-                                        )
+                                        ))
                                         newChecklistText = ""
                                     }
                                 ) {
@@ -1123,53 +1548,389 @@ fun NoteEditScreen(
                 }
             )
         }
-        // Image Detail & Share Dialog (Requirement 5b)
-        selectedImageForDialog?.let { imagePath ->
-            val imgFile = File(imagePath)
+        // Full-Screen Zoomable Image Viewer + On-Device ML Kit OCR Dialog (Phase C)
+        selectedImageIndexForViewer?.let { idx ->
+            ImageViewerDialog(
+                imagePaths = attachmentPaths,
+                initialIndex = idx,
+                onDeleteImage = { delPath ->
+                    attachmentPaths = attachmentPaths - delPath
+                    ImageUtils.deleteImageFile(delPath)
+                },
+                onInsertOcrText = { ocrText ->
+                    richEditorState.insertText("\n$ocrText\n")
+                },
+                onDismiss = { selectedImageIndexForViewer = null }
+            )
+        }
+
+        // Drawing & Sketch Pad Dialog (Phase C)
+        if (showSketchDialog) {
+            SketchPadDialog(
+                onSaveSketch = { path ->
+                    attachmentPaths = attachmentPaths + path
+                },
+                onDismiss = { showSketchDialog = false }
+            )
+        }
+
+        // Live Voice Dictation Dialog (Phase C)
+        if (showDictationDialog) {
+            SpeechDictationDialog(
+                onTextFinalized = { spoken ->
+                    richEditorState.insertText(spoken)
+                },
+                onDismiss = { showDictationDialog = false }
+            )
+        }
+
+        // Insert Hyperlink Dialog (Phase C)
+        if (showLinkDialog) {
+            var linkLabel by remember { mutableStateOf("") }
+            var linkUrl by remember { mutableStateOf("https://") }
             AlertDialog(
-                onDismissRequest = { selectedImageForDialog = null },
-                title = { Text("Image Attachment") },
+                onDismissRequest = { showLinkDialog = false },
+                icon = { Icon(Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Insert Link") },
                 text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (imgFile.exists()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(imgFile)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Image preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(240.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                        }
-                        Text(
-                            "Share this individual image to WhatsApp or any other app:",
-                            style = MaterialTheme.typography.bodySmall
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = linkLabel,
+                            onValueChange = { linkLabel = it },
+                            label = { Text("Display Text (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = linkUrl,
+                            onValueChange = { linkUrl = it },
+                            label = { Text("URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = {
-                            ImageUtils.shareSingleImage(context, imagePath)
-                            selectedImageForDialog = null
+                            if (linkUrl.isNotBlank()) {
+                                richEditorState.insertLink(linkLabel, linkUrl)
+                            }
+                            showLinkDialog = false
+                        },
+                        enabled = linkUrl.isNotBlank() && linkUrl != "https://"
+                    ) { Text("Insert") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLinkDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        // Repeating Reminder Picker Dialog (Phase B)
+        if (showReminderDialog) {
+            ReminderPickerDialog(
+                initialTimeMs = reminderAt,
+                initialRepeatRule = reminderRepeat,
+                initialCustomDays = reminderCustomDays,
+                onConfirm = { timeMs, repeatRule, customDays ->
+                    reminderAt = timeMs
+                    reminderRepeat = repeatRule
+                    reminderCustomDays = customDays
+                    val curNote = note
+                    if (curNote != null) {
+                        val updatedForReminder = curNote.copy(
+                            title = title,
+                            content = richEditorState.html,
+                            type = type,
+                            checklistJson = Converters.checklistToJson(checklistItems),
+                            colorHex = colorHex,
+                            tagsJson = Converters.stringListToJson(tagNames),
+                            folderId = folderId,
+                            reminderAt = timeMs,
+                            reminderRepeat = repeatRule,
+                            reminderCustomDays = customDays
+                        )
+                        viewModel.setReminder(context, updatedForReminder, timeMs, repeatRule, customDays)
+                    }
+                },
+                onClearReminder = {
+                    val curNote = note
+                    if (curNote != null) {
+                        viewModel.setReminder(context, curNote, null)
+                    }
+                    reminderAt = null
+                    reminderRepeat = "none"
+                    reminderCustomDays = ""
+                },
+                onDismiss = { showReminderDialog = false }
+            )
+        }
+
+        // Folder Picker Dialog (Phase B)
+        if (showFolderPicker) {
+            var inlineNewFolder by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showFolderPicker = false },
+                icon = { Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Select Folder") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                folderId = null
+                                showFolderPicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (folderId == null) "✓ Unfiled (No Folder)" else "Unfiled (No Folder)") }
+
+                        allFolders.forEach { folder ->
+                            TextButton(
+                                onClick = {
+                                    folderId = folder.id
+                                    showFolderPicker = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (folderId == folder.id) "✓ ${folder.name}" else folder.name)
+                            }
                         }
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share Image")
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = inlineNewFolder,
+                                onValueChange = { inlineNewFolder = it },
+                                label = { Text("New folder") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    if (inlineNewFolder.isNotBlank()) {
+                                        viewModel.createFolder(inlineNewFolder)
+                                        inlineNewFolder = ""
+                                    }
+                                },
+                                enabled = inlineNewFolder.isNotBlank()
+                            ) { Text("Add") }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showFolderPicker = false }) { Text("Done") }
+                }
+            )
+        }
+
+        // Save as Template Dialog (Phase B)
+        if (showSaveTemplateDialog) {
+            var templateName by remember { mutableStateOf(title.ifBlank { "My Template" }) }
+            AlertDialog(
+                onDismissRequest = { showSaveTemplateDialog = false },
+                icon = { Icon(Icons.Default.LibraryAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Save as Template") },
+                text = {
+                    OutlinedTextField(
+                        value = templateName,
+                        onValueChange = { templateName = it },
+                        label = { Text("Template Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.saveNoteAsTemplate(
+                                name = templateName,
+                                title = title,
+                                content = richEditorState.html,
+                                type = if (checklistItems.isNotEmpty() && RichTextRenderer.stripHtml(richEditorState.html).isBlank()) "checklist" else type,
+                                checklistJson = Converters.checklistToJson(checklistItems)
+                            )
+                            showSaveTemplateDialog = false
+                        },
+                        enabled = templateName.isNotBlank()
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSaveTemplateDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        // Export Format Dialog (Phase B)
+        if (showExportDialog) {
+            val currentSnapshot = (note ?: NoteEntity(id = noteId)).copy(
+                title = title,
+                content = richEditorState.html,
+                type = type,
+                checklistJson = Converters.checklistToJson(checklistItems),
+                tagsJson = Converters.stringListToJson(tagNames),
+                attachmentsJson = Converters.stringListToJson(attachmentPaths),
+                updatedAt = System.currentTimeMillis()
+            )
+            AlertDialog(
+                onDismissRequest = { showExportDialog = false },
+                icon = { Icon(Icons.Default.FileDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Export Note") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExportFormat.entries.forEach { format ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showExportDialog = false
+                                        NoteExportHelper.exportAndShare(context, currentSnapshot, format)
+                                    }
+                                    .testTag("export_format_${format.extension}")
+                            ) {
+                                Text(
+                                    text = format.label,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showExportDialog = false }) { Text("Close") }
+                }
+            )
+        }
+
+        // Version History & Diff Dialog (Phase B)
+        if (showVersionHistoryDialog && note != null) {
+            val versions by remember(note!!.id) {
+                viewModel.getVersionsForNote(note!!.id)
+            }.collectAsState(initial = emptyList())
+            var selectedVersionForDiff by remember { mutableStateOf<NoteVersionEntity?>(null) }
+
+            AlertDialog(
+                onDismissRequest = { showVersionHistoryDialog = false },
+                icon = { Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = {
+                    Text(if (selectedVersionForDiff == null) "Version History (${versions.size})" else "Version Diff")
+                },
+                text = {
+                    val diffVer = selectedVersionForDiff
+                    if (diffVer == null) {
+                        if (versions.isEmpty()) {
+                            Text(
+                                "No previous snapshots saved yet. Snapshots are recorded automatically as you edit.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.height(300.dp)
+                            ) {
+                                items(versions, key = { it.id }) { ver ->
+                                    val timeStr = SimpleDateFormat("MMM dd, HH:mm:ss", Locale.getDefault())
+                                        .format(Date(ver.createdAt))
+                                    val preview = RichTextRenderer.stripHtml(ver.content).trim()
+                                        .ifBlank { ver.title.ifBlank { "Snapshot" } }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { selectedVersionForDiff = ver }
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(
+                                                timeStr,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                preview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val oldLines = remember(diffVer.id) {
+                            (listOf(diffVer.title) + RichTextRenderer.stripHtml(diffVer.content).lines())
+                                .filter { it.isNotBlank() }
+                        }
+                        val currentLines = remember(title, richEditorState.html) {
+                            (listOf(title) + RichTextRenderer.stripHtml(richEditorState.html).lines())
+                                .filter { it.isNotBlank() }
+                        }
+                        val removed = oldLines.filter { it !in currentLines }
+                        val added = currentLines.filter { it !in oldLines }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Comparing snapshot vs current note:",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.height(240.dp)
+                            ) {
+                                items(removed) { line ->
+                                    Text(
+                                        "- $line",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFB91C1C)
+                                    )
+                                }
+                                items(added) { line ->
+                                    Text(
+                                        "+ $line",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF15803D)
+                                    )
+                                }
+                                if (removed.isEmpty() && added.isEmpty()) {
+                                    item {
+                                        Text(
+                                            RichTextRenderer.stripHtml(diffVer.content).ifBlank { "(Identical text)" },
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    val diffVer = selectedVersionForDiff
+                    if (diffVer != null) {
+                        Button(
+                            onClick = {
+                                viewModel.restoreVersion(note!!.id, diffVer) { restored ->
+                                    note = restored
+                                    title = restored.title
+                                    richEditorState.setHtmlContent(restored.content)
+                                    checklistItems = Converters.jsonToChecklist(restored.checklistJson)
+                                    if (checklistItems.isNotEmpty()) showChecklistSection = true
+                                    showVersionHistoryDialog = false
+                                }
+                            }
+                        ) { Text("Restore Version") }
+                    } else {
+                        TextButton(onClick = { showVersionHistoryDialog = false }) { Text("Close") }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { selectedImageForDialog = null }) {
-                        Text("Close")
+                    if (selectedVersionForDiff != null) {
+                        TextButton(onClick = { selectedVersionForDiff = null }) { Text("Back") }
                     }
                 }
             )

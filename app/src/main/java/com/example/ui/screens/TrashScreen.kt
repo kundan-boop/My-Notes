@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.viewmodel.NotesViewModel
+import com.example.util.RichTextRenderer
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -161,23 +162,33 @@ fun TrashScreen(
                                             modifier = Modifier.weight(1f)
                                         )
 
+                                        val countdownText = when (daysRemaining) {
+                                            0L -> "Deletes today"
+                                            1L -> "Deletes in 1 day"
+                                            else -> "Deletes in $daysRemaining days"
+                                        }
                                         Surface(
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                            color = if (daysRemaining <= 3L) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
                                         ) {
                                             Text(
-                                                text = "$daysRemaining days left",
+                                                text = countdownText,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (daysRemaining <= 3L) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
 
-                                    if (note.content.isNotBlank()) {
+                                    val cleanPreview = if (note.isProtected) {
+                                        "Locked note"
+                                    } else {
+                                        RichTextRenderer.stripHtml(note.content).trim()
+                                    }
+                                    if (cleanPreview.isNotBlank()) {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = note.content,
+                                            text = cleanPreview,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,

@@ -46,12 +46,21 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE isTrashed = 1 AND trashedAt IS NOT NULL AND trashedAt < :cutoffTimestamp")
     suspend fun purgeOldTrashedNotes(cutoffTimestamp: Long)
 
-    @Query("SELECT * FROM notes WHERE isTrashed = 0 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' OR tagsJson LIKE '%' || :query || '%') ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM notes WHERE isTrashed = 0 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' OR checklistJson LIKE '%' || :query || '%' OR tagsJson LIKE '%' || :query || '%') ORDER BY updatedAt DESC")
     fun searchNotes(query: String): Flow<List<NoteEntity>>
+
+    @Query("UPDATE notes SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolderFromNotes(folderId: String)
+
+    @Query("SELECT * FROM notes WHERE isTrashed = 0 AND reminderAt IS NOT NULL ORDER BY reminderAt ASC")
+    fun getAllRemindersFlow(): Flow<List<NoteEntity>>
 
     @Query("SELECT * FROM notes")
     suspend fun getAllNotesForBackup(): List<NoteEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllNotes(notes: List<NoteEntity>)
+
+    @Query("DELETE FROM notes")
+    suspend fun deleteAllNotes()
 }

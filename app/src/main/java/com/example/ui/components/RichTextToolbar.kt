@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.FormatAlignLeft
 import androidx.compose.material.icons.filled.FormatAlignRight
@@ -29,11 +32,16 @@ import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.FormatColorText
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.HorizontalRule
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -105,6 +113,14 @@ fun RichTextToolbar(
     onApplyTextColor: (hex: String) -> Unit,
     onInsertBulletList: (marker: String) -> Unit = {},
     onInsertNumberedList: (prefix: String) -> Unit = {},
+    onApplyHeading: (level: Int) -> Unit = {},
+    onToggleQuote: () -> Unit = {},
+    onToggleCode: () -> Unit = {},
+    onInsertDivider: () -> Unit = {},
+    onInsertLinkClick: () -> Unit = {},
+    onTakePhotoClick: () -> Unit = {},
+    onOpenSketchClick: () -> Unit = {},
+    onOpenDictationClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showHighlightMenu by remember { mutableStateOf(false) }
@@ -113,6 +129,7 @@ fun RichTextToolbar(
     var showAlignMenu by remember { mutableStateOf(false) }
     var showBulletMenu by remember { mutableStateOf(false) }
     var showNumberedMenu by remember { mutableStateOf(false) }
+    var showHeadingMenu by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -136,6 +153,76 @@ fun RichTextToolbar(
                 testTag = "toolbar_checklist",
                 onClick = onToggleChecklistMode
             )
+
+            // 2. Voice-to-Text Dictate
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Mic,
+                contentDescription = "Voice dictation",
+                isActive = false,
+                testTag = "toolbar_dictate",
+                onClick = onOpenDictationClick
+            )
+
+            // 3. Insert Photo / Camera / Sketch
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Image,
+                contentDescription = "Insert image",
+                isActive = false,
+                testTag = "toolbar_image",
+                onClick = onInsertImage
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.CameraAlt,
+                contentDescription = "Take photo",
+                isActive = false,
+                testTag = "toolbar_camera",
+                onClick = onTakePhotoClick
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Brush,
+                contentDescription = "Draw sketch",
+                isActive = false,
+                testTag = "toolbar_sketch",
+                onClick = onOpenSketchClick
+            )
+
+            ToolbarDivider()
+
+            // Headings H1/H2/H3 Menu
+            Box {
+                IconButton(
+                    onClick = { showHeadingMenu = true },
+                    modifier = Modifier.testTag("toolbar_heading")
+                ) {
+                    Icon(
+                        Icons.Default.Title,
+                        contentDescription = "Headings H1 H2 H3",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showHeadingMenu,
+                    onDismissRequest = { showHeadingMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Normal Text") },
+                        onClick = { onApplyHeading(0); showHeadingMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Heading 1 (H1)", fontWeight = FontWeight.Bold) },
+                        onClick = { onApplyHeading(1); showHeadingMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Heading 2 (H2)", fontWeight = FontWeight.SemiBold) },
+                        onClick = { onApplyHeading(2); showHeadingMenu = false }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Heading 3 (H3)", fontWeight = FontWeight.Medium) },
+                        onClick = { onApplyHeading(3); showHeadingMenu = false }
+                    )
+                }
+            }
 
             ToolbarDivider()
 
@@ -487,6 +574,14 @@ fun RichTextToolbar(
                         }
                     )
                     DropdownMenuItem(
+                        leadingIcon = { Text("—", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)) },
+                        text = { Text("Dash ( — )") },
+                        onClick = {
+                            onInsertBulletList("—")
+                            showBulletMenu = false
+                        }
+                    )
+                    DropdownMenuItem(
                         leadingIcon = { Text("✓", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)) },
                         text = { Text("Checkmark ( ✓ )") },
                         onClick = {
@@ -707,6 +802,45 @@ fun RichTextToolbar(
                     )
                 }
             }
+
+            ToolbarDivider()
+
+            // 14. Quote, Code, Divider, Link, Reminder
+            ToolbarToggleIconButton(
+                icon = Icons.Default.FormatQuote,
+                contentDescription = "Quote block",
+                isActive = false,
+                testTag = "toolbar_quote",
+                onClick = onToggleQuote
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Code,
+                contentDescription = "Code block",
+                isActive = false,
+                testTag = "toolbar_code",
+                onClick = onToggleCode
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.HorizontalRule,
+                contentDescription = "Insert horizontal divider",
+                isActive = false,
+                testTag = "toolbar_divider",
+                onClick = onInsertDivider
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Link,
+                contentDescription = "Insert link",
+                isActive = false,
+                testTag = "toolbar_link",
+                onClick = onInsertLinkClick
+            )
+            ToolbarToggleIconButton(
+                icon = Icons.Default.Notifications,
+                contentDescription = "Set reminder",
+                isActive = false,
+                testTag = "toolbar_reminder",
+                onClick = onOpenReminder
+            )
         }
     }
 }

@@ -11,9 +11,12 @@ import android.text.TextWatcher
 import android.text.style.AlignmentSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.QuoteSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.URLSpan
 import android.text.style.UnderlineSpan
 import android.util.AttributeSet
 import android.view.Gravity
@@ -99,7 +102,7 @@ class RichEditText @JvmOverloads constructor(
                                     if (prevLineStart <= newlineIndex && prevLineStart >= 0 && newlineIndex <= s.length) {
                                         val prevLineText = s.subSequence(prevLineStart, newlineIndex).toString().trimEnd()
 
-                                        val bulletMatch = Regex("^([•▪■✦◆▸➢○\\-*▲★➜➔➝▣❏◀◄❖⮞☽✣✹⤢⇨◈✾❂✓➞❐❑]|->|=>)\\s*").find(prevLineText)
+                                        val bulletMatch = Regex("^([•▪■✦◆▸➢○\\-*—▲★➜➔➝▣❏◀◄❖⮞☽✣✹⤢⇨◈✾❂✓➞❐❑]|->|=>)\\s*").find(prevLineText)
                                         if (bulletMatch != null) {
                                             val bulletSymbol = bulletMatch.groupValues[1]
                                             val contentWithoutBullet = prevLineText.removePrefix(bulletSymbol).trim()
@@ -499,6 +502,122 @@ class RichEditText @JvmOverloads constructor(
         setSelection((selStart + textToInsert.length).coerceIn(0, s.length))
         notifyHtmlChanged()
     }
+
+    private fun currentLineBounds(): Pair<Int, Int> {
+        val s = text ?: return 0 to 0
+        val pos = selectionStart.coerceIn(0, s.length)
+        val endPos = selectionEnd.coerceIn(pos, s.length)
+        val lineStart = if (pos <= 0) 0 else {
+            val prevNl = s.lastIndexOf('\n', (pos - 1).coerceIn(0, (s.length - 1).coerceAtLeast(0)))
+            if (prevNl == -1) 0 else prevNl + 1
+        }
+        val nextNl = s.indexOf('\n', endPos)
+        val lineEnd = if (nextNl == -1) s.length else nextNl
+        return lineStart to lineEnd
+    }
+
+    fun applyHeading(level: Int) {
+        val s = text ?: return
+        val (lineStart, lineEnd) = currentLineBounds()
+        if (lineStart >= lineEnd) {
+            pendingFontSize = when (level) {
+                1 -> 1.6f
+                2 -> 1.35f
+                3 -> 1.18f
+                else -> null
+            }
+            pendingBold = level in 1..3
+            onSelectionChanged(selectionStart, selectionEnd)
+            return
+        }
+        s.getSpans(lineStart, lineEnd, RelativeSizeSpan::class.java).forEach { s.removeSpan(it) }
+        s.getSpans(lineStart, lineEnd, StyleSpan::class.java)
+            .filter { it.style == Typeface.BOLD }
+            .forEach { s.removeSpan(it) }
+        if (level in 1..3) {
+            val ratio = when (level) {
+                1 -> 1.6f
+                2 -> 1.35f
+                else -> 1.18f
+            }
+            s.setSpan(RelativeSizeSpan(ratio), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            s.setSpan(StyleSpan(Typeface.BOLD), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        notifyHtmlChanged()
+        onSelectionChanged(selectionStart, selectionEnd)
+    }
+
+    fun toggleQuoteBlock() {
+        val s = text ?: return
+        val (lineStart, lineEnd) = currentLineBounds()
+        if (lineStart >= lineEnd) {
+            pendingItalic = !pendingItalic
+            onSelectionChanged(selectionStart, selectionEnd)
+            return
+        }
+        val existing = s.getSpans(lineStart, lineEnd, QuoteSpan::class.java)
+        if (existing.isNotEmpty()) {
+            existing.forEach { s.removeSpan(it) }
+            s.getSpans(lineStart, lineEnd, StyleSpan::class.java)
+                .filter { it.style == Typeface.ITALIC }
+                .forEach { s.removeSpan(it) }
+        } else {
+            s.setSpan(QuoteSpan(android.graphics.Color.parseColor("#6366F1")), lineStart, lineEnd, Spanned.SPAN_PARAGRAPH)
+            s.setSpan(StyleSpan(Typeface.ITALIC), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        notifyHtmlChanged()
+        onSelectionChanged(selectionStart, selectionEnd)
+    }
+
+    fun toggleCodeBlock() {
+        val s = text ?: return
+        val selStart = selectionStart.coerceIn(0, s.length)
+        val selEnd = selectionEnd.coerceIn(0, s.length)
+        val (start, end) = if (selStart != selEnd) {
+            minOf(selStart, selEnd) to maxOf(selStart, selEnd)
+        } else {
+            currentLineBounds()
+        }
+        if (start >= end) return
+        val existingMono = s.getSpans(start, end, TypefaceSpan::class.java).filter { it.family == "monospace" }
+        if (existingMono.isNotEmpty()) {
+            existingMono.forEach { s.removeSpan(it) }
+            s.getSpans(start, end, BackgroundColorSpan::class.java).forEach { s.removeSpan(it) }
+        } else {
+            s.setSpan(TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            s.setSpan(BackgroundColorSpan(0x1F64748B), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        notifyHtmlChanged()
+        onSelectionChanged(selectionStart, selectionEnd)
+    }
+
+    fun insertHorizontalDivider() {
+        val s = text ?: return
+        val pos = selectionStart.coerceIn(0, s.length)
+        val prefix = if (pos > 0 && s[pos - 1] != '\n') "\n" else ""
+        val divider = "${prefix}────────────────────\n"
+        s.insert(pos, divider)
+        setSelection((pos + divider.length).coerceIn(0, s.length))
+        notifyHtmlChanged()
+    }
+
+    fun insertLink(label: String, url: String) {
+        val s = text ?: return
+        val cleanUrl = if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:") || url.startsWith("tel:")) {
+            url.trim()
+        } else {
+            "https://${url.trim()}"
+        }
+        val linkText = label.ifBlank { cleanUrl }
+        val selStart = selectionStart.coerceIn(0, s.length)
+        val selEnd = selectionEnd.coerceIn(selStart, s.length)
+        s.replace(selStart, selEnd, linkText)
+        s.setSpan(URLSpan(cleanUrl), selStart, selStart + linkText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        s.setSpan(ForegroundColorSpan(android.graphics.Color.parseColor("#2563EB")), selStart, selStart + linkText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        s.setSpan(UnderlineSpan(), selStart, selStart + linkText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSelection((selStart + linkText.length).coerceIn(0, s.length))
+        notifyHtmlChanged()
+    }
 }
 
 class NativeRichTextEditorState(initialHtml: String = "") {
@@ -572,6 +691,11 @@ class NativeRichTextEditorState(initialHtml: String = "") {
     fun setTextColor(hex: String) = editTextRef?.setTextColorHex(hex)
     fun toggleBulletList(marker: String = "•") = editTextRef?.insertBulletList(marker)
     fun toggleNumberedList(prefix: String = "1.") = editTextRef?.insertNumberedList(prefix)
+    fun applyHeading(level: Int) = editTextRef?.applyHeading(level)
+    fun toggleQuote() = editTextRef?.toggleQuoteBlock()
+    fun toggleCode() = editTextRef?.toggleCodeBlock()
+    fun insertDivider() = editTextRef?.insertHorizontalDivider()
+    fun insertLink(label: String, url: String) = editTextRef?.insertLink(label, url)
     fun clearFormatting() = editTextRef?.clearFormatting()
     fun insertText(text: String) = editTextRef?.insertTextAtCursor(text)
 

@@ -1,14 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,10 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -29,14 +32,16 @@ import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +49,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,31 +62,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import com.example.data.backup.BackupManager
-import com.example.data.backup.BackupSlotInfo
-import com.example.util.ShareAppHelper
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.BuildConfig
+import com.example.ui.theme.AppAccentColors
 import com.example.ui.viewmodel.NotesViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.util.ShareAppHelper
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settingsViewModel: SettingsViewModel,
@@ -90,35 +80,25 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val themeMode by settingsViewModel.themeMode.collectAsState()
-    val fontSize by settingsViewModel.fontSize.collectAsState()
+    val accentColor by settingsViewModel.accentColor.collectAsState()
+    val cardDensity by settingsViewModel.cardDensity.collectAsState()
+    val hapticsEnabled by settingsViewModel.hapticsEnabled.collectAsState()
     val appLockEnabled by settingsViewModel.appLockEnabled.collectAsState()
-    val appLockPin by settingsViewModel.appLockPin.collectAsState()
     val lockType by settingsViewModel.lockType.collectAsState()
+    val autoLockSeconds by settingsViewModel.autoLockSeconds.collectAsState()
     val userName by settingsViewModel.userName.collectAsState()
     val userEmail by settingsViewModel.userEmail.collectAsState()
     val protectedNotesPassword by settingsViewModel.protectedNotesPassword.collectAsState()
     val securityQuestion by settingsViewModel.securityQuestion.collectAsState()
     val securityAnswer by settingsViewModel.securityAnswer.collectAsState()
     val viewMode by notesViewModel.viewMode.collectAsState()
-    val driveFolderName by settingsViewModel.driveFolderName.collectAsState()
-    val autoBackupEnabled by settingsViewModel.autoBackupEnabled.collectAsState()
-    val lastBackupTime by settingsViewModel.lastBackupTime.collectAsState()
-    val lastRotatingSlot by settingsViewModel.lastRotatingSlot.collectAsState()
 
     val context = LocalContext.current
-    var slotsInfo by remember { mutableStateOf(BackupManager.getBackupSlotsInfo(context)) }
-    fun refreshSlots() {
-        slotsInfo = BackupManager.getBackupSlotsInfo(context)
-    }
 
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showProtectedNotesPasswordDialog by remember { mutableStateOf(false) }
     var showSecurityQuestionDialog by remember { mutableStateOf(false) }
-    var showDriveFolderDialog by remember { mutableStateOf(false) }
-    var showSlotRestoreDialog by remember { mutableStateOf(false) }
-    var selectedRestoreSlot by remember { mutableStateOf<Int?>(null) }
-    var customFolderNameInput by remember(driveFolderName) { mutableStateOf(driveFolderName) }
 
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
@@ -154,11 +134,12 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. User Profile Card (Requirement 3)
+            // 1. User Profile Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -216,30 +197,27 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Security & Protection (Requirements 4 & 9)
+            // 2. Security & Privacy
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Text("Security & Privacy", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                     }
 
-                    Spacer(Modifier.height(14.dp))
-
-                    // App Lock Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("App Lock (PIN)", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                            Text("App Lock", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
                             Text(
-                                if (appLockEnabled) "PIN protection active on launch" else "Require 4-digit PIN to open app",
+                                if (appLockEnabled) "PIN & screenshot protection active" else "Require 4-digit PIN or biometrics",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -248,6 +226,8 @@ fun SettingsScreen(
                             checked = appLockEnabled,
                             onCheckedChange = { enabled ->
                                 if (enabled) {
+                                    pinInput = ""
+                                    pinError = null
                                     showPinSetupDialog = true
                                 } else {
                                     settingsViewModel.setAppLock(false)
@@ -258,7 +238,43 @@ fun SettingsScreen(
                     }
 
                     if (appLockEnabled) {
-                        Spacer(Modifier.height(8.dp))
+                        Text("Unlock Method", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = lockType == "biometric",
+                                onClick = { settingsViewModel.setLockType("biometric") },
+                                label = { Text("Biometric + PIN") }
+                            )
+                            FilterChip(
+                                selected = lockType == "pin",
+                                onClick = { settingsViewModel.setLockType("pin") },
+                                label = { Text("PIN Only") }
+                            )
+                        }
+
+                        Text("Auto-Lock Timeout", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                0 to "Immediately",
+                                60 to "1 min",
+                                300 to "5 min",
+                                900 to "15 min"
+                            ).forEach { (sec, label) ->
+                                FilterChip(
+                                    selected = autoLockSeconds == sec,
+                                    onClick = { settingsViewModel.setAutoLockSeconds(sec) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("autolock_$sec")
+                                )
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = {
                                 pinInput = ""
@@ -273,9 +289,8 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider()
 
-                    // Protected Notes Master Password
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,7 +299,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Protected Notes Password", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
                             Text(
-                                "Password used to unlock individually protected notes (Default: 1234)",
+                                "Master unlock password for locked notes",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -299,9 +314,6 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
-
-                    // Security Question
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,7 +322,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Security Question", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
                             Text(
-                                if (securityAnswer.isNotBlank()) "Configured for password recovery" else "Set up for password recovery",
+                                if (securityAnswer.isNotBlank()) "Configured for recovery" else "Set up for password recovery",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -328,30 +340,30 @@ fun SettingsScreen(
                 }
             }
 
-
-
-            // 4. Theme Setting
+            // 3. Appearance & Experience
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
-                        Text("Theme", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text("Appearance & Layout", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                     }
-                    Spacer(Modifier.height(12.dp))
 
+                    Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
                     listOf(
                         "system" to "System Default",
                         "light" to "Light Theme",
-                        "dark" to "Dark Theme"
+                        "dark" to "Dark Theme",
+                        "amoled" to "AMOLED Black (True #000000)"
                     ).forEach { (mode, label) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { settingsViewModel.setThemeMode(mode) }
                                 .padding(vertical = 2.dp)
                         ) {
                             RadioButton(
@@ -362,46 +374,113 @@ fun SettingsScreen(
                             Text(label, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
-                }
-            }
 
-            // 4. Default View Setting
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Default Layout", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
 
-                    listOf(
-                        "grid" to "Masonry Grid View",
-                        "list" to "Single Column List View"
-                    ).forEach { (mode, label) ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        ) {
-                            RadioButton(
-                                selected = viewMode == mode,
-                                onClick = { notesViewModel.toggleViewMode() }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
+                    Text("Accent Color", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppAccentColors.presets.forEach { preset ->
+                            val isSelected = accentColor == preset.id
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clickable { settingsViewModel.setAccentColor(preset.id) }
+                                    .testTag("accent_${preset.id}")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(preset.lightPrimary)
+                                        .border(
+                                            width = if (isSelected) 3.dp else 1.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Selected ${preset.label}",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(preset.label, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
+
+                    HorizontalDivider()
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Notes View & Card Density", style = MaterialTheme.typography.labelLarge)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = viewMode == "grid",
+                            onClick = { if (viewMode != "grid") notesViewModel.toggleViewMode() },
+                            label = { Text("Grid View") }
+                        )
+                        FilterChip(
+                            selected = viewMode == "list",
+                            onClick = { if (viewMode != "list") notesViewModel.toggleViewMode() },
+                            label = { Text("List View") }
+                        )
+                        FilterChip(
+                            selected = cardDensity == "comfortable",
+                            onClick = { settingsViewModel.setCardDensity("comfortable") },
+                            label = { Text("Comfortable Cards") },
+                            modifier = Modifier.testTag("density_comfortable")
+                        )
+                        FilterChip(
+                            selected = cardDensity == "compact",
+                            onClick = { settingsViewModel.setCardDensity("compact") },
+                            label = { Text("Compact Cards") },
+                            modifier = Modifier.testTag("density_compact")
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Vibration, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Haptic Feedback", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                                Text(
+                                    "Subtle vibration on pin, swipe & checklist taps",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = hapticsEnabled,
+                            onCheckedChange = { settingsViewModel.setHapticsEnabled(it) },
+                            modifier = Modifier.testTag("haptics_switch")
+                        )
+                    }
                 }
             }
 
-
-
-            // 6. Share App Card
+            // 4. Share App Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -416,7 +495,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Share My Notes with friends and family. Sends the APK installer file along with a complete feature overview via WhatsApp, Email, or messaging apps.",
+                        "Share My Notes with friends and family via WhatsApp, Email, or messaging apps.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -434,7 +513,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. About My Notes Card
+            // 5. About My Notes Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -456,7 +535,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Version 2.0.0",
+                        text = "App Version ${BuildConfig.VERSION_NAME} • Schema v4",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -468,7 +547,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "A simple, secure notes app with rich formatting, checklists, voice notes, offline access, and 7-day Google Drive backups.",
+                        text = "A fast, private notes workspace with rich formatting, checklists, voice dictation, image OCR, encrypted local & Drive backups, and biometric protection.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -508,14 +587,10 @@ fun SettingsScreen(
                             settingsViewModel.setUserProfile(profileNameInput.trim(), profileEmailInput.trim(), "")
                             showProfileDialog = false
                         }
-                    ) {
-                        Text("Save")
-                    }
+                    ) { Text("Save") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showProfileDialog = false }) {
-                        Text("Cancel")
-                    }
+                    TextButton(onClick = { showProfileDialog = false }) { Text("Cancel") }
                 }
             )
         }
@@ -553,16 +628,14 @@ fun SettingsScreen(
                     TextButton(
                         onClick = {
                             if (pinInput.length == 4) {
-                                settingsViewModel.setAppLock(true, pinInput)
+                                settingsViewModel.setAppLock(true, pinInput, if (lockType == "pin") "pin" else "biometric")
                                 showPinSetupDialog = false
                                 pinInput = ""
                             } else {
                                 pinError = "PIN must be exactly 4 digits"
                             }
                         }
-                    ) {
-                        Text("Set PIN")
-                    }
+                    ) { Text("Set PIN") }
                 },
                 dismissButton = {
                     TextButton(
@@ -570,9 +643,7 @@ fun SettingsScreen(
                             showPinSetupDialog = false
                             pinInput = ""
                         }
-                    ) {
-                        Text("Cancel")
-                    }
+                    ) { Text("Cancel") }
                 }
             )
         }
@@ -604,14 +675,10 @@ fun SettingsScreen(
                                 showProtectedNotesPasswordDialog = false
                             }
                         }
-                    ) {
-                        Text("Save")
-                    }
+                    ) { Text("Save") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showProtectedNotesPasswordDialog = false }) {
-                        Text("Cancel")
-                    }
+                    TextButton(onClick = { showProtectedNotesPasswordDialog = false }) { Text("Cancel") }
                 }
             )
         }
@@ -649,221 +716,12 @@ fun SettingsScreen(
                                 showSecurityQuestionDialog = false
                             }
                         }
-                    ) {
-                        Text("Save")
-                    }
+                    ) { Text("Save") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showSecurityQuestionDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            )
-        }
-
-        // Google Drive Folder Picker Dialog
-        if (showDriveFolderDialog) {
-            val suggestedFolders = listOf(
-                "My Drive / MyNotes_Backups /",
-                "My Drive / Daily Backups /",
-                "My Drive / Personal Notes /",
-                "My Drive / Backups / NotesApp /"
-            )
-
-            AlertDialog(
-                onDismissRequest = { showDriveFolderDialog = false },
-                icon = { Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                title = { Text("Select Google Drive Folder") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "Choose or enter the Google Drive folder where your 7 rotating daily backup files (Day-1.json through Day-7.json) will be stored:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Text(
-                            "Preset Drive Folders:",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-
-                        suggestedFolders.forEach { folder ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (customFolderNameInput == folder) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                onClick = { customFolderNameInput = folder }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = if (customFolderNameInput == folder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        folder,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (customFolderNameInput == folder) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Or Custom Folder Path:",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        OutlinedTextField(
-                            value = customFolderNameInput,
-                            onValueChange = { customFolderNameInput = it },
-                            label = { Text("Google Drive Folder Path") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("custom_folder_name_input")
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (customFolderNameInput.isNotBlank()) {
-                                settingsViewModel.setDriveFolderName(customFolderNameInput.trim())
-                                showDriveFolderDialog = false
-                            }
-                        },
-                        modifier = Modifier.testTag("save_drive_folder_button")
-                    ) {
-                        Text("Select Folder")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDriveFolderDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            )
-        }
-
-        // Slot Restore Selection Dialog
-        if (showSlotRestoreDialog) {
-            AlertDialog(
-                onDismissRequest = { showSlotRestoreDialog = false },
-                icon = { Icon(Icons.Default.Restore, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                title = { Text("Restore From 7-Day Backup") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Select which day's backup slot from your Google Drive folder you wish to restore:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        slotsInfo.forEach { slot ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (slot.exists) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLowest,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    if (slot.exists) {
-                                        selectedRestoreSlot = slot.slotNumber
-                                    }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (slot.exists) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                            contentDescription = null,
-                                            tint = if (slot.exists) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                "Day-${slot.slotNumber}.json (${slot.dayName})",
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                            )
-                                            Text(
-                                                text = if (slot.exists) {
-                                                    val sdf = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault())
-                                                    "${sdf.format(Date(slot.lastModified))} • ${(slot.sizeBytes / 1024).coerceAtLeast(1)} KB"
-                                                } else "No backup file",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.outline
-                                            )
-                                        }
-                                    }
-
-                                    if (slot.exists) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                selectedRestoreSlot = slot.slotNumber
-                                            },
-                                            modifier = Modifier.testTag("restore_slot_${slot.slotNumber}_btn")
-                                        ) {
-                                            Text("Restore")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showSlotRestoreDialog = false }) {
-                        Text("Close")
-                    }
-                }
-            )
-        }
-
-        // Slot Restore Confirmation
-        if (selectedRestoreSlot != null) {
-            val slotNum = selectedRestoreSlot!!
-            AlertDialog(
-                onDismissRequest = { selectedRestoreSlot = null },
-                icon = { Icon(Icons.Default.Restore, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                title = { Text("Restore Day-$slotNum.json?") },
-                text = {
-                    Text("This will restore all notes, checklists, tags, and media from Day-$slotNum.json (${BackupManager.getSlotDayName(slotNum)}).")
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            notesViewModel.restoreFromRotatingSlot(slotNum)
-                            selectedRestoreSlot = null
-                            showSlotRestoreDialog = false
-                            refreshSlots()
-                        }
-                    ) {
-                        Text("Confirm Restore")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { selectedRestoreSlot = null }) {
-                        Text("Cancel")
-                    }
+                    TextButton(onClick = { showSecurityQuestionDialog = false }) { Text("Cancel") }
                 }
             )
         }
     }
 }
-

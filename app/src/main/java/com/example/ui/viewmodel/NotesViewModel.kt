@@ -1,14 +1,24 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.backup.BackupManager
+import com.example.data.backup.BackupHistoryEntry
+import com.example.data.backup.BackupSerializer
+import com.example.data.backup.BackupService
+import com.example.data.backup.BackupStatusSnapshot
+import com.example.data.backup.DraftRecoveryData
+import com.example.data.backup.DraftRecoveryManager
+import com.example.data.backup.RestoreMode
+import com.example.data.backup.RestorePreview
 import com.example.data.local.AppDatabase
-import com.example.data.local.ChecklistItem
 import com.example.data.local.Converters
+import com.example.data.local.FolderEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteTemplateEntity
+import com.example.data.local.NoteVersionEntity
 import com.example.data.local.TagEntity
 import com.example.data.repository.NotesRepository
 import com.example.data.repository.SettingsRepository
@@ -17,6 +27,7 @@ import com.example.util.AudioRecorder
 import com.example.util.ImageUtils
 import com.example.util.ReminderScheduler
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,12 +43,24 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getDatabase(application)
     val settingsRepository = SettingsRepository(application)
-    val repository = NotesRepository(db.noteDao(), db.tagDao(), settingsRepository)
+    val backupService = BackupService.getInstance(application)
+    val repository = NotesRepository(
+        noteDao = db.noteDao(),
+        tagDao = db.tagDao(),
+        settingsRepository = settingsRepository,
+        onDataChanged = { backupService.notifyDataChanged() },
+        folderDao = db.folderDao(),
+        noteVersionDao = db.noteVersionDao(),
+        noteTemplateDao = db.noteTemplateDao()
+    )
+
+    val backupStatus: StateFlow<BackupStatusSnapshot> = backupService.status
 
     val isDataDirty: StateFlow<Boolean> = settingsRepository.isDataDirty.stateIn(
         scope = viewModelScope,
@@ -60,12 +83,33 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     val audioRecorder = AudioRecorder(application)
     val audioPlayer = AudioPlayer(application)
 
-    // Filters & Sorting
+    // Search & Filters
     val searchQuery = MutableStateFlow("")
     val selectedTagFilter = MutableStateFlow<String?>(null)
     val selectedColorFilter = MutableStateFlow<String?>(null)
-    val selectedTypeFilter = MutableStateFlow<String?>(null) // "text", "checklist", "voice"
-    val sortOrder = MutableStateFlow("modified") // "modified", "created", "alphabetical"
+    val selectedTypeFilter = MutableStateFlow<String?>(null)
+    val selectedFolderFilter = MutableStateFlow<String?>(null)
+    val hasImageFilter = MutableStateFlow(false)
+    val hasReminderFilter = MutableStateFlow(false)
+    val dateRangeFilter = MutableStateFlow("all") // "all", "today", "week", "month"
+
+    val sortOrder: StateFlow<String> = settingsRepository.sortOrder.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "modified"
+    )
+
+    val recentSearches: StateFlow<List<String>> = settingsRepository.recentSearches.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val savedSearches: StateFlow<List<String>> = settingsRepository.savedSearches.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
     val viewMode: StateFlow<String> = settingsRepository.viewMode.stateIn(
         scope = viewModelScope,
@@ -79,64 +123,106 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
+    val allFolders: StateFlow<List<FolderEntity>> = repository.allFolders.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val allTemplates: StateFlow<List<NoteTemplateEntity>> = repository.allTemplates.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val pinnedOrder: StateFlow<List<List<String>>> = settingsRepository.pinnedOrder.map { listOf(it) }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
 
-    // Filtered Active Notes
+    // Multi-select state
+    val selectedNoteIds = MutableStateFlow<Set<String>>(emptySet())
+
+    // Crash-safe draft recovery state (A10)
+    private val _pendingDraftRecovery = MutableStateFlow<DraftRecoveryData?>(null)
+    val pendingDraftRecovery: StateFlow<DraftRecoveryData?> = _pendingDraftRecovery.asStateFlow()
+
     @OptIn(FlowPreview::class)
-    val activeNotes: StateFlow<List<NoteEntity>> = combine(
-        searchQuery.debounce(200),
+    private val filterStage1 = combine(
         selectedTagFilter,
         selectedColorFilter,
         selectedTypeFilter,
-        sortOrder
-    ) { query, tagFilter, colorFilter, typeFilter, sort ->
-        PentaFilter(query, tagFilter, colorFilter, typeFilter, sort)
-    }.flatMapLatest { filter ->
-        if (filter.query.isNotBlank()) {
-            repository.searchNotes(filter.query)
-        } else {
-            repository.activeNotes
-        }
-    }.combine(
-        combine(selectedTagFilter, selectedColorFilter, selectedTypeFilter, sortOrder, settingsRepository.pinnedOrder) { t, c, ty, s, po ->
-            ActiveNoteFilters(t, c, ty, s, po)
-        }
-    ) { notes, filters ->
-        val filtered = notes.filter { note ->
-            val matchesTag = filters.tag == null || Converters.jsonToStringList(note.tagsJson).contains(filters.tag)
-            val matchesColor = filters.color == null || note.colorHex == filters.color
-            val matchesType = filters.type == null || note.type == filters.type
-            matchesTag && matchesColor && matchesType
-        }
+        selectedFolderFilter,
+        hasImageFilter
+    ) { tag, color, type, folder, hasImg ->
+        FilterPartA(tag, color, type, folder, hasImg)
+    }
 
-        val pinnedIds = filters.pinnedOrder
+    private val filterStage2 = combine(
+        hasReminderFilter,
+        dateRangeFilter,
+        sortOrder,
+        settingsRepository.pinnedOrder
+    ) { hasRem, dateRange, sort, po ->
+        FilterPartB(hasRem, dateRange, sort, po)
+    }
 
-        val pinned = filtered.filter { it.isPinned }.sortedWith { a, b ->
-            val idxA = pinnedIds.indexOf(a.id)
-            val idxB = pinnedIds.indexOf(b.id)
-            val posA = if (idxA != -1) idxA else Int.MAX_VALUE
-            val posB = if (idxB != -1) idxB else Int.MAX_VALUE
-            if (posA != posB) posA.compareTo(posB) else b.updatedAt.compareTo(a.updatedAt)
+    @OptIn(FlowPreview::class)
+    val activeNotes: StateFlow<List<NoteEntity>> = searchQuery
+        .debounce(180)
+        .flatMapLatest { query ->
+            if (query.isNotBlank()) repository.searchNotes(query) else repository.activeNotes
         }
-
-        val others = filtered.filter { !it.isPinned }.let { unpinnedList ->
-            when (filters.sort) {
-                "created" -> unpinnedList.sortedByDescending { it.createdAt }
-                "alphabetical" -> unpinnedList.sortedBy { it.title.lowercase() }
-                else -> unpinnedList.sortedByDescending { it.updatedAt }
+        .combine(combine(filterStage1, filterStage2) { a, b -> Pair(a, b) }) { notes, (fa, fb) ->
+            val now = System.currentTimeMillis()
+            val minTimestamp = when (fb.dateRange) {
+                "today" -> now - TimeUnit.DAYS.toMillis(1)
+                "week" -> now - TimeUnit.DAYS.toMillis(7)
+                "month" -> now - TimeUnit.DAYS.toMillis(30)
+                else -> 0L
             }
-        }
 
-        pinned + others
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+            val filtered = notes.filter { note ->
+                val matchesTag = fa.tag == null || Converters.jsonToStringList(note.tagsJson).contains(fa.tag)
+                val matchesColor = fa.color == null || note.colorHex == fa.color
+                val matchesType = fa.type == null || note.type == fa.type
+                val matchesFolder = when (fa.folder) {
+                    null -> true
+                    "__unfiled__" -> note.folderId.isNullOrBlank()
+                    else -> note.folderId == fa.folder
+                }
+                val matchesImg = !fa.hasImage || Converters.jsonToStringList(note.attachmentsJson).isNotEmpty()
+                val matchesRem = !fb.hasReminder || note.reminderAt != null
+                val matchesDate = minTimestamp == 0L || note.updatedAt >= minTimestamp
+
+                matchesTag && matchesColor && matchesType && matchesFolder && matchesImg && matchesRem && matchesDate
+            }
+
+            val pinnedIds = fb.pinnedOrder
+            val pinned = filtered.filter { it.isPinned }.sortedWith { a, b ->
+                val idxA = pinnedIds.indexOf(a.id)
+                val idxB = pinnedIds.indexOf(b.id)
+                val posA = if (idxA != -1) idxA else Int.MAX_VALUE
+                val posB = if (idxB != -1) idxB else Int.MAX_VALUE
+                if (posA != posB) posA.compareTo(posB) else b.updatedAt.compareTo(a.updatedAt)
+            }
+
+            val others = filtered.filter { !it.isPinned }.let { unpinnedList ->
+                when (fb.sort) {
+                    "created" -> unpinnedList.sortedByDescending { it.createdAt }
+                    "alphabetical" -> unpinnedList.sortedBy { it.title.ifBlank { "\uFFFF" }.lowercase() }
+                    "manual" -> unpinnedList.sortedWith(compareBy<NoteEntity> { it.sortOrder }.thenByDescending { it.updatedAt })
+                    else -> unpinnedList.sortedByDescending { it.updatedAt }
+                }
+            }
+
+            pinned + others
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     val archivedNotes: StateFlow<List<NoteEntity>> = repository.archivedNotes.stateIn(
         scope = viewModelScope,
@@ -156,11 +242,15 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    // Toast/Snackbar events
+    val allReminders: StateFlow<List<NoteEntity>> = repository.allRemindersFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     private val _userMessage = MutableSharedFlow<String>()
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
 
-    // Protected Notes session unlocked IDs
     val unlockedNoteIds = MutableStateFlow<Set<String>>(emptySet())
 
     fun unlockProtectedNote(noteId: String) {
@@ -171,72 +261,160 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         unlockedNoteIds.value = unlockedNoteIds.value + noteId
     }
 
-    fun isNoteUnlocked(noteId: String): Boolean {
-        return unlockedNoteIds.value.contains(noteId)
+    fun lockAllProtectedNotes() {
+        unlockedNoteIds.value = emptySet()
     }
 
-    // Voice recording status
+    fun isNoteUnlocked(noteId: String): Boolean = unlockedNoteIds.value.contains(noteId)
+
+    suspend fun tryUnlockAndUnsealNote(note: NoteEntity, enteredPassword: String): Boolean {
+        if (BackupSerializer.isSealedEncryptedNote(note)) {
+            val decrypted = BackupSerializer.tryDecryptSealedNoteContent(note.content, enteredPassword)
+                ?: return false
+            val unsealed = note.copy(
+                title = decrypted.title,
+                content = decrypted.content,
+                checklistJson = decrypted.checklistJson,
+                protectedPassword = enteredPassword
+            )
+            repository.saveNote(unsealed)
+            unlockNote(note.id)
+            return true
+        }
+        return false
+    }
+
     private val _isRecordingVoice = MutableStateFlow(false)
     val isRecordingVoice: StateFlow<Boolean> = _isRecordingVoice.asStateFlow()
 
-    private val _voiceRecordingDurationSec = MutableStateFlow(0)
-    val voiceRecordingDurationSec: StateFlow<Int> = _voiceRecordingDurationSec.asStateFlow()
-
     init {
-        // Auto purge old trashed notes on launch
         viewModelScope.launch {
             repository.purgeOldTrashedNotes()
-            checkAndRunAutoDailyBackup()
+            repository.seedBuiltInTemplatesIfEmpty()
+            checkPendingDraftRecovery()
+            backupService.checkDailySafetyBackup()
         }
     }
 
-    fun checkAndRunAutoDailyBackup() {
+    private suspend fun checkPendingDraftRecovery() {
+        val draft = DraftRecoveryManager.loadDraft(getApplication()) ?: return
+        val hasContent = draft.title.isNotBlank() ||
+            draft.contentHtml.isNotBlank() ||
+            Converters.jsonToChecklist(draft.checklistJson).isNotEmpty()
+        if (!hasContent) {
+            DraftRecoveryManager.clearDraft(getApplication())
+            return
+        }
+        val savedNote = if (!draft.isNewNote) repository.getNoteByIdSync(draft.noteId) else null
+        if (savedNote == null || draft.savedAt > savedNote.updatedAt) {
+            _pendingDraftRecovery.value = draft
+        } else {
+            DraftRecoveryManager.clearDraft(getApplication())
+        }
+    }
+
+    fun recoverUnsavedDraft(onReadyToOpen: (String) -> Unit) {
+        val draft = _pendingDraftRecovery.value ?: return
         viewModelScope.launch {
-            val autoEnabled = settingsRepository.autoBackupEnabled.stateIn(viewModelScope).value
-            if (!autoEnabled) return@launch
-
-            val lastDateStr = settingsRepository.lastBackupDateString.stateIn(viewModelScope).value
-            val todayDateStr = BackupManager.getTodayDateString()
-            val isDataDirty = settingsRepository.isDataDirty.stateIn(viewModelScope).value || SettingsRepository.isDirtyInMemory
-
-            // If a new calendar day has started or data is dirty, perform rolling backup
-            if (lastDateStr != todayDateStr || isDataDirty) {
-                performRollingBackupInternal()
-            }
+            val existing = repository.getNoteByIdSync(draft.noteId)
+            val restored = (existing ?: NoteEntity(id = draft.noteId, type = draft.type)).copy(
+                title = draft.title,
+                content = draft.contentHtml,
+                type = draft.type,
+                checklistJson = draft.checklistJson,
+                colorHex = draft.colorHex,
+                tagsJson = draft.tagsJson,
+                updatedAt = System.currentTimeMillis()
+            )
+            repository.saveNote(restored)
+            DraftRecoveryManager.clearDraft(getApplication())
+            _pendingDraftRecovery.value = null
+            _userMessage.emit("Recovered unsaved draft")
+            onReadyToOpen(restored.id)
         }
     }
 
-    suspend fun performRollingBackupInternal(): Int {
-        val (notes, tags) = repository.getAllDataForBackup()
-        val lastDateStr = settingsRepository.lastBackupDateString.stateIn(viewModelScope).value
-        val lastSlot = settingsRepository.lastRotatingSlot.stateIn(viewModelScope).value
-
-        val (slot, todayStr, path) = BackupManager.performRollingBackup(
-            context = getApplication(),
-            notes = notes,
-            tags = tags,
-            lastBackupDateStr = lastDateStr,
-            lastSlot = lastSlot
-        )
-        val now = System.currentTimeMillis()
-        settingsRepository.setLastRotatingSlot(slot)
-        settingsRepository.setLastBackupDateString(todayStr)
-        settingsRepository.updateLastBackupTime(now)
-        settingsRepository.setDataDirty(false)
-        SettingsRepository.isDirtyInMemory = false
-        return slot
+    fun discardUnsavedDraft() {
+        DraftRecoveryManager.clearDraft(getApplication())
+        _pendingDraftRecovery.value = null
     }
 
-    fun performAutoBackupIfDirty() {
-        if (SettingsRepository.isDirtyInMemory || isDataDirty.value) {
-            viewModelScope.launch {
-                performRollingBackupInternal()
-            }
+    fun checkAndRunAutoDailyBackup() = backupService.checkDailySafetyBackup()
+
+    fun performAutoBackupIfDirty() = backupService.backupOnBackgroundIfDirty()
+
+    fun backupNow() {
+        viewModelScope.launch {
+            val ok = backupService.backupNow()
+            _userMessage.emit(if (ok) "Backup verified and saved" else backupService.status.value.statusReason)
         }
     }
 
-    fun setSearchQuery(query: String) {
+    fun toggleLocalBackup(enabled: Boolean) {
+        viewModelScope.launch { backupService.toggleLocalBackup(enabled) }
+    }
+
+    fun setLocalFolderUri(uri: Uri) {
+        viewModelScope.launch {
+            backupService.setLocalFolderUri(uri)
+            _userMessage.emit("Local backup folder saved")
+        }
+    }
+
+    fun toggleDriveBackup(enabled: Boolean) {
+        viewModelScope.launch { backupService.toggleDriveBackup(enabled) }
+    }
+
+    fun configureBackupPassphrase(enabled: Boolean, passphrase: String = "") {
+        viewModelScope.launch {
+            backupService.configureBackupPassphrase(enabled, passphrase)
+            _userMessage.emit(if (enabled) "Backup encryption enabled" else "Backup encryption disabled")
+        }
+    }
+
+    fun deleteBackupHistory(entry: BackupHistoryEntry) {
+        viewModelScope.launch {
+            backupService.deleteHistoryEntry(entry)
+                .onSuccess { _userMessage.emit("Deleted ${entry.fileName}") }
+                .onFailure { _userMessage.emit(it.localizedMessage ?: "Delete failed") }
+        }
+    }
+
+    fun restoreFromPreview(preview: RestorePreview, mode: RestoreMode) {
+        viewModelScope.launch {
+            backupService.restoreFromPreview(preview, mode)
+                .onSuccess { count -> _userMessage.emit("Restored $count notes (${mode.name.lowercase()})") }
+                .onFailure { _userMessage.emit(it.localizedMessage ?: "Restore failed") }
+        }
+    }
+
+    fun undoLastRestore() {
+        viewModelScope.launch {
+            backupService.undoLastRestore()
+                .onSuccess { count -> _userMessage.emit("Restore undone ($count notes restored)") }
+                .onFailure { _userMessage.emit(it.localizedMessage ?: "Undo failed") }
+        }
+    }
+
+    // Search & Filters actions
+    fun setSearchQuery(query: String) { searchQuery.value = query }
+
+    fun submitSearchQuery(query: String) {
         searchQuery.value = query
+        if (query.isNotBlank()) {
+            viewModelScope.launch { settingsRepository.addRecentSearch(query) }
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { settingsRepository.removeRecentSearch(query) }
+    }
+
+    fun toggleSavedSearch(query: String) {
+        viewModelScope.launch {
+            settingsRepository.toggleSavedSearch(query)
+            _userMessage.emit("Updated saved searches")
+        }
     }
 
     fun setSelectedTagFilter(tag: String?) {
@@ -251,10 +429,144 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         selectedTypeFilter.value = if (selectedTypeFilter.value == type) null else type
     }
 
+    fun setSelectedFolderFilter(folderId: String?) {
+        selectedFolderFilter.value = if (selectedFolderFilter.value == folderId) null else folderId
+    }
+
+    fun clearAllFilters() {
+        selectedTagFilter.value = null
+        selectedColorFilter.value = null
+        selectedTypeFilter.value = null
+        selectedFolderFilter.value = null
+        hasImageFilter.value = false
+        hasReminderFilter.value = false
+        dateRangeFilter.value = "all"
+    }
+
+    fun setSortOrder(order: String) {
+        viewModelScope.launch { settingsRepository.setSortOrder(order) }
+    }
+
     fun toggleViewMode() {
         viewModelScope.launch {
             val newMode = if (viewMode.value == "grid") "list" else "grid"
             settingsRepository.setViewMode(newMode)
+        }
+    }
+
+    // Multi-Select & Bulk Operations
+    fun toggleNoteSelection(noteId: String) {
+        val current = selectedNoteIds.value.toMutableSet()
+        if (!current.add(noteId)) current.remove(noteId)
+        selectedNoteIds.value = current
+    }
+
+    fun selectAllVisibleNotes() {
+        selectedNoteIds.value = activeNotes.value.map { it.id }.toSet()
+    }
+
+    fun clearSelection() {
+        selectedNoteIds.value = emptySet()
+    }
+
+    fun bulkTogglePin() {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val notes = ids.mapNotNull { repository.getNoteByIdSync(it) }
+            val pinTarget = notes.any { !it.isPinned }
+            notes.forEach { n -> repository.saveNote(n.copy(isPinned = pinTarget)) }
+            clearSelection()
+            _userMessage.emit(if (pinTarget) "Pinned ${notes.size} notes" else "Unpinned ${notes.size} notes")
+        }
+    }
+
+    fun bulkArchive() {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { id ->
+                val n = repository.getNoteByIdSync(id)
+                if (n != null) repository.saveNote(n.copy(isArchived = true, isPinned = false))
+            }
+            clearSelection()
+            _userMessage.emit("Archived ${ids.size} notes")
+        }
+    }
+
+    fun bulkMoveToFolder(folderId: String?) {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { repository.setNoteFolder(it, folderId) }
+            clearSelection()
+            _userMessage.emit("Moved ${ids.size} notes")
+        }
+    }
+
+    fun bulkChangeColor(colorId: String) {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { repository.setNoteColor(it, colorId) }
+            clearSelection()
+            _userMessage.emit("Updated color for ${ids.size} notes")
+        }
+    }
+
+    fun bulkAddTag(tagName: String) {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty() || tagName.isBlank()) return
+        viewModelScope.launch {
+            ids.forEach { id ->
+                val note = repository.getNoteByIdSync(id)
+                if (note != null) {
+                    val existing = Converters.jsonToStringList(note.tagsJson)
+                    if (!existing.contains(tagName)) {
+                        repository.saveNote(note.copy(tagsJson = Converters.stringListToJson(existing + tagName)))
+                    }
+                }
+            }
+            clearSelection()
+            _userMessage.emit("Tagged ${ids.size} notes with #$tagName")
+        }
+    }
+
+    fun bulkMoveToTrash() {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { id ->
+                repository.moveToTrash(id)
+                ReminderScheduler.cancelReminder(getApplication(), id)
+            }
+            clearSelection()
+            _userMessage.emit("Moved ${ids.size} notes to Trash")
+        }
+    }
+
+    fun mergeSelectedNotes(onMergedOpen: (String) -> Unit) {
+        val ids = selectedNoteIds.value.toList()
+        if (ids.size < 2) return
+        viewModelScope.launch {
+            val merged = repository.mergeNotes(ids)
+            clearSelection()
+            if (merged != null) {
+                _userMessage.emit("Merged into \"${merged.title}\"")
+                onMergedOpen(merged.id)
+            } else {
+                _userMessage.emit("Select at least 2 unlocked notes to merge")
+            }
+        }
+    }
+
+    fun duplicateNote(noteId: String, onDuplicated: ((String) -> Unit)? = null) {
+        viewModelScope.launch {
+            val copy = repository.duplicateNote(noteId)
+            if (copy != null) {
+                _userMessage.emit("Duplicated note")
+                onDuplicated?.invoke(copy.id)
+            }
         }
     }
 
@@ -263,13 +575,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             val note = activeNotes.value.find { it.id == noteId }
             val currentOrder = settingsRepository.pinnedOrder.first().toMutableList()
             if (note != null && !note.isPinned) {
-                // Pinning: Append to end (right side) of pinned list
                 if (!currentOrder.contains(noteId)) {
                     currentOrder.add(noteId)
                     settingsRepository.setPinnedOrder(currentOrder)
                 }
             } else if (note != null && note.isPinned) {
-                // Unpinning: Remove from pinned list
                 currentOrder.remove(noteId)
                 settingsRepository.setPinnedOrder(currentOrder)
             }
@@ -292,10 +602,25 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveManualNote(noteId: String, delta: Int) {
+        viewModelScope.launch {
+            val unpinned = activeNotes.value.filter { !it.isPinned }.toMutableList()
+            val index = unpinned.indexOfFirst { it.id == noteId }
+            if (index != -1) {
+                val newIndex = index + delta
+                if (newIndex in 0 until unpinned.size) {
+                    val moved = unpinned.removeAt(index)
+                    unpinned.add(newIndex, moved)
+                    repository.updateNotesOrder(unpinned)
+                }
+            }
+        }
+    }
+
     fun toggleArchive(noteId: String) {
         viewModelScope.launch {
             repository.toggleArchive(noteId)
-            _userMessage.emit("Note archive status toggled")
+            _userMessage.emit("Note archive status updated")
         }
     }
 
@@ -318,7 +643,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val note = repository.getNoteByIdSync(noteId)
             if (note != null) {
-                // Delete attachments and voice files
                 Converters.jsonToStringList(note.attachmentsJson).forEach { path ->
                     ImageUtils.deleteImageFile(path)
                 }
@@ -339,6 +663,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Tags & Folders
     fun createNewTag(name: String, colorHex: String = "#4F46E5") {
         if (name.isBlank()) return
         viewModelScope.launch {
@@ -348,17 +673,119 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteTag(id: String) {
+        viewModelScope.launch { repository.deleteTag(id) }
+    }
+
+    fun createFolder(name: String, colorHex: String = "#4F46E5") {
+        if (name.isBlank()) return
         viewModelScope.launch {
-            repository.deleteTag(id)
+            repository.createFolder(name, colorHex)
+            _userMessage.emit("Folder '${name.trim()}' created")
+        }
+    }
+
+    fun renameFolder(folder: FolderEntity, newName: String) {
+        viewModelScope.launch {
+            repository.renameFolder(folder, newName)
+            _userMessage.emit("Folder renamed")
+        }
+    }
+
+    fun deleteFolder(folderId: String) {
+        viewModelScope.launch {
+            if (selectedFolderFilter.value == folderId) selectedFolderFilter.value = null
+            repository.deleteFolder(folderId)
+            _userMessage.emit("Folder deleted (notes moved to Unfiled)")
+        }
+    }
+
+    // Version History & Templates
+    fun getVersionsForNote(noteId: String): Flow<List<NoteVersionEntity>> = repository.getVersionsForNote(noteId)
+
+    fun restoreVersion(noteId: String, version: NoteVersionEntity, onRestored: (NoteEntity) -> Unit) {
+        viewModelScope.launch {
+            val restored = repository.restoreNoteVersion(noteId, version)
+            if (restored != null) {
+                _userMessage.emit("Restored previous note version")
+                onRestored(restored)
+            }
+        }
+    }
+
+    fun createNoteFromTemplate(
+        template: NoteTemplateEntity,
+        folderId: String? = selectedFolderFilter.value.takeIf { it != "__unfiled__" },
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val newNote = NoteEntity(
+                id = UUID.randomUUID().toString(),
+                title = template.title,
+                content = template.content,
+                type = template.type,
+                checklistJson = template.checklistJson,
+                folderId = folderId,
+                createdAt = now,
+                updatedAt = now
+            )
+            repository.createNote(newNote)
+            onCreated(newNote.id)
+        }
+    }
+
+    fun saveNoteAsTemplate(
+        name: String,
+        title: String,
+        content: String,
+        type: String,
+        checklistJson: String
+    ) {
+        viewModelScope.launch {
+            repository.saveCustomTemplate(name, title, content, type, checklistJson)
+            _userMessage.emit("Saved template '$name'")
+        }
+    }
+
+    fun deleteCustomTemplate(id: String) {
+        viewModelScope.launch {
+            repository.deleteCustomTemplate(id)
+            _userMessage.emit("Template deleted")
+        }
+    }
+
+    fun createNoteFromSharedContent(
+        title: String,
+        bodyText: String,
+        imageUris: List<Uri>,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val savedPaths = imageUris.mapNotNull { uri -> ImageUtils.saveAndCompressImage(context, uri) }
+            val html = if (bodyText.isNotBlank()) {
+                "<p>${android.text.TextUtils.htmlEncode(bodyText).replace("\n", "<br>")}</p>"
+            } else ""
+            val now = System.currentTimeMillis()
+            val note = NoteEntity(
+                id = UUID.randomUUID().toString(),
+                title = title,
+                content = html,
+                type = "text",
+                attachmentsJson = Converters.stringListToJson(savedPaths),
+                createdAt = now,
+                updatedAt = now
+            )
+            repository.createNote(note)
+            _userMessage.emit("Saved shared item to My Notes")
+            onCreated(note.id)
         }
     }
 
     // Voice recording
     fun startVoiceRecording() {
         val file = audioRecorder.startRecording()
-        if (file != null) {
-            _isRecordingVoice.value = true
-        }
+        if (file != null) _isRecordingVoice.value = true
     }
 
     fun stopVoiceRecordingAndCreateNote() {
@@ -382,92 +809,74 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _isRecordingVoice.value = false
     }
 
-    // Backup & Restore
-    fun exportBackupJson(): String {
-        var json = ""
-        kotlinx.coroutines.runBlocking {
-            val (notes, tags) = repository.getAllDataForBackup()
-            json = BackupManager.exportBackupJson(getApplication(), notes, tags)
-            settingsRepository.updateLastBackupTime(System.currentTimeMillis())
-        }
-        return json
-    }
-
-    fun runDailyRotatingBackup(targetSlot: Int? = null) {
+    // Reminders
+    fun setReminder(
+        context: Context,
+        note: NoteEntity,
+        timeMs: Long?,
+        repeatRule: String = "none",
+        customDays: String = ""
+    ) {
         viewModelScope.launch {
-            if (targetSlot != null) {
-                val (notes, tags) = repository.getAllDataForBackup()
-                val (slot, path) = BackupManager.writeRotatingBackupSlot(getApplication(), notes, tags, targetSlot)
-                settingsRepository.setLastRotatingSlot(slot)
-                val now = System.currentTimeMillis()
-                settingsRepository.updateLastBackupTime(now)
-                settingsRepository.setLastBackupDateString(BackupManager.getTodayDateString())
-                settingsRepository.setDataDirty(false)
-                SettingsRepository.isDirtyInMemory = false
-                _userMessage.emit("Backup saved to Day-$slot.json in Google Drive folder")
-            } else {
-                val slot = performRollingBackupInternal()
-                _userMessage.emit("Backup saved to Day-$slot.json in Google Drive folder")
-            }
-        }
-    }
-
-    fun restoreFromRotatingSlot(slot: Int) {
-        viewModelScope.launch {
-            val json = BackupManager.readRotatingBackupSlot(getApplication(), slot)
-            if (!json.isNullOrBlank()) {
-                val parsed = BackupManager.parseBackupJson(getApplication(), json)
-                if (parsed != null) {
-                    repository.restoreDataFromBackup(parsed.first, parsed.second)
-                    _userMessage.emit("Restored backup from Day-$slot.json (${parsed.first.size} notes)")
-                } else {
-                    _userMessage.emit("Failed to parse Day-$slot.json")
-                }
-            } else {
-                _userMessage.emit("No backup found in Day-$slot.json")
-            }
-        }
-    }
-
-    fun importBackupJson(jsonString: String) {
-        viewModelScope.launch {
-            val parsed = BackupManager.parseBackupJson(getApplication(), jsonString)
-            if (parsed != null) {
-                repository.restoreDataFromBackup(parsed.first, parsed.second)
-                settingsRepository.updateLastBackupTime(System.currentTimeMillis())
-                _userMessage.emit("Backup successfully restored! (${parsed.first.size} notes)")
-            } else {
-                _userMessage.emit("Failed to parse backup file")
-            }
-        }
-    }
-
-    fun setSortOrder(order: String) {
-        sortOrder.value = order
-    }
-
-    fun setReminder(context: android.content.Context, note: NoteEntity, timeMs: Long?) {
-        viewModelScope.launch {
-            val updated = note.copy(reminderAt = timeMs)
+            val updated = note.copy(
+                reminderAt = timeMs,
+                reminderRepeat = if (timeMs != null) repeatRule else "none",
+                reminderCustomDays = if (timeMs != null) customDays else ""
+            )
             repository.saveNote(updated)
             if (timeMs != null && timeMs > System.currentTimeMillis()) {
-                ReminderScheduler.scheduleReminder(context, note.id, note.title, note.content, timeMs)
-                _userMessage.emit("Reminder set")
+                ReminderScheduler.scheduleReminder(context, updated, timeMs)
+                _userMessage.emit(if (repeatRule == "none") "Reminder set" else "Repeating ($repeatRule) reminder set")
             } else {
                 ReminderScheduler.cancelReminder(context, note.id)
                 _userMessage.emit("Reminder removed")
             }
         }
     }
+
+    fun markReminderDone(context: Context, note: NoteEntity) {
+        viewModelScope.launch {
+            val nextTime = if (note.reminderRepeat != "none") {
+                ReminderScheduler.computeNextOccurrence(
+                    baseTimeMs = note.reminderAt ?: System.currentTimeMillis(),
+                    repeatRule = note.reminderRepeat,
+                    customDays = note.reminderCustomDays
+                )
+            } else null
+
+            val updated = note.copy(reminderAt = nextTime)
+            repository.saveNote(updated)
+            if (nextTime != null) {
+                ReminderScheduler.scheduleReminder(context, updated, nextTime)
+                _userMessage.emit("Completed • Next occurrence scheduled")
+            } else {
+                ReminderScheduler.cancelReminder(context, note.id)
+                _userMessage.emit("Reminder marked done")
+            }
+        }
+    }
+
+    fun snoozeReminder(context: Context, note: NoteEntity, newTimeMs: Long) {
+        viewModelScope.launch {
+            val updated = note.copy(reminderAt = newTimeMs)
+            repository.saveNote(updated)
+            ReminderScheduler.scheduleReminder(context, updated, newTimeMs)
+            _userMessage.emit("Reminder snoozed")
+        }
+    }
 }
 
-private data class ActiveNoteFilters(
+private data class FilterPartA(
     val tag: String?,
     val color: String?,
     val type: String?,
+    val folder: String?,
+    val hasImage: Boolean
+)
+
+private data class FilterPartB(
+    val hasReminder: Boolean,
+    val dateRange: String,
     val sort: String,
     val pinnedOrder: List<String>
 )
-private data class PentaFilter<A, B, C, D, E>(val query: A, val tag: B, val color: C, val type: D, val sort: E)
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-private data class QuadFilter<A, B, C, D>(val query: A, val tag: B, val color: C, val type: D)

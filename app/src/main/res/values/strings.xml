@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">My Notes</string>
+    <string name="shortcut_new_note_short">New note</string>
+    <string name="shortcut_new_note_long">Create a new note</string>
+    <string name="shortcut_new_checklist_short">Checklist</string>
+    <string name="shortcut_new_checklist_long">Create a new checklist</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search all notes</string>
 </resources>
